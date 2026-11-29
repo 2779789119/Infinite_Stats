@@ -1,6 +1,8 @@
 package com.infinitestats.client;
 
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
@@ -409,8 +411,8 @@ public abstract class PanelScreen extends Screen {
             layout();
             return true;
         }
-        // 右键：拖动面板（位置持久化）
-        if (button == 1 && insidePanel(mx, my)) {
+        // 右键：拖动面板（位置持久化）——标题带原版槽位的界面要关掉，右键留给分堆
+        if (button == 1 && insidePanel(mx, my) && allowPanelDrag()) {
             draggingPanel = true;
             dragStartMouseX = (int) mouseX;
             dragStartMouseY = (int) mouseY;
@@ -418,7 +420,34 @@ public abstract class PanelScreen extends Screen {
             dragStartOffsetY = ClientSettings.guiOffsetY;
             return true;
         }
-        return onPanelClick(mx, my, button) || super.mouseClicked(mx, my, button);
+        if (onPanelClick(mx, my, button)) return true;
+        // 输入框点击：补上 Screen 层面的焦点（EditBox 自己不会返回 true）
+        focusClickedInput(mx, my);
+        return super.mouseClicked(mx, my, button);
+    }
+
+    /**
+     * 点中输入框时同步 <b>Screen 层面的焦点</b>。
+     *
+     * <h2>为什么必须补这一步</h2>
+     * 原版 {@code Screen} 只把键盘事件（{@code keyPressed} / {@code charTyped}）发给
+     * <b>Screen 自己记录的 focused 控件</b>，而这个记录只在 {@code Screen#mouseClicked}
+     * 里某个子控件的 {@code mouseClicked} <b>返回 true</b> 时才会更新。
+     * {@code EditBox#mouseClicked} 只会设置它自己的 {@code focused} 字段、返回 false，
+     * 结果就是：输入框被点亮了（描边变绿、光标出现），键盘却<b>一个字都打不进去</b>。
+     * <p>
+     * 面板里的输入框用的是<b>面板局部坐标</b>（见 {@link #toPanelX}），所以这里用面板坐标
+     * 判定命中，和控件绘制位置一致 —— 缩放后也不会点歪。
+     */
+    private void focusClickedInput(int panelX, int panelY) {
+        for (GuiEventListener child : children()) {
+            if (child instanceof EditBox box && box.isMouseOver(panelX, panelY)) {
+                setFocused(box);
+                // 保险：不同版本里 Screen#setFocused 未必会把焦点转发给控件本身
+                box.setFocused(true);
+                return;
+            }
+        }
     }
 
     @Override
@@ -509,6 +538,11 @@ public abstract class PanelScreen extends Screen {
 
     protected boolean onPanelClick(int mouseX, int mouseY, int button) {
         return false;
+    }
+
+    /** 是否允许右键拖动整个面板。子界面要用右键做别的事（例如原版槽位分堆）时覆盖成 false。 */
+    protected boolean allowPanelDrag() {
+        return true;
     }
 
     protected boolean onPanelRelease(int mouseX, int mouseY, int button) {

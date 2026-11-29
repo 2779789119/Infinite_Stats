@@ -137,31 +137,78 @@ final class EditorUi {
         return color;
     }
 
+    /** 深色浮窗的最大文本宽度（超过自动折行）。 */
+    private static final int TT_MAX_WIDTH = 210;
+    /** 浮窗内边距。 */
+    private static final int TT_PAD = 6;
+
     /**
-     * 全模组统一的浮窗入口 —— <b>直接画原版浮窗</b>（灰底 + 渐变边框，位置由原版自动避让屏幕边缘）。
+     * 全模组统一的深色浮窗：暗底 + 1px 边 + 顶部强调线，自动折行、避让屏幕边缘。
      *
-     * <h2>为什么不再自绘</h2>
-     * 曾经这里是自己画的「深色底 + 顶部彩线」框，和原版浮窗并存，导致同一个模组里有两种观感；
-     * 现在统一交给原版 {@code renderTooltip}，界面上所有浮窗的外观与其它模组一致。
+     * <h2>为什么这里又回到自绘</h2>
+     * 原版浮窗是灰底渐变，放在这套深色存储终端界面里像贴了张纸条。这里统一成
+     * 与面板同源的深色底（{@code 0xF2181828}），顶部用调用方传进来的 {@code accent}
+     * 拉一条 1px 强调线，文字用浅色 + 阴影。
      *
-     * <h2>为什么还要 flush</h2>
-     * {@link GuiGraphics} 不是「调用一次画一次」：顶点按 {@code RenderType} 分批，
-     * <b>所有 {@code fill} 一批、所有文字一批</b>。浮窗背景会跟着「所有背景」那批走在前面，
-     * 界面上已有的列表 / 按钮文字在「所有文字」那批里排在后面 —— 表现为「文字浮在浮窗上」。
-     * 画之前先把已有内容落地，浮窗的背景才不会被压住。
-     * （原版全流程还有 {@code GuiGraphicsTooltipMixin} 兜底，这里再明确一次。）
+     * <h2>为什么前后都要 flush</h2>
+     * {@link GuiGraphics} 按 {@code RenderType} 分批：所有 {@code fill} 一批、所有文字一批。
+     * 不先 flush，浮窗背景会跟着「所有背景」那批排在面板文字之前，被文字穿透；
+     * 画完再 flush 一次，后面的内容才不会盖到浮窗上。
      *
-     * @param accent 已废弃：自绘时代的顶部彩线颜色，原版浮窗没有这回事，保留参数只为不动几十处调用点
+     * @param accent 顶部强调线颜色（传 0 不画）
      */
     static void tooltip(GuiGraphics g, int mx, int my, List<String> lines, int accent) {
         if (lines == null || lines.isEmpty()) return;
-        List<net.minecraft.util.FormattedCharSequence> visual =
-                new java.util.ArrayList<>(lines.size());
+        Font font = Minecraft.getInstance().font;
+
+        // 超宽的行先折好（wrap 会保留 § 颜色码）
+        List<String> wrapped = new java.util.ArrayList<>();
         for (String line : lines) {
-            // language 代码（§）由字体渲染器解析，与之前的自绘版本口径一致
-            visual.add(Component.literal(line == null ? "" : line).getVisualOrderText());
+            wrapped.addAll(wrap(font, line == null ? "" : line, TT_MAX_WIDTH));
         }
-        vanillaTooltip(g, visual, mx, my);
+        if (wrapped.isEmpty()) return;
+
+        int textW = 0;
+        for (String line : wrapped) textW = Math.max(textW, font.width(line));
+        int w = textW + TT_PAD * 2;
+        int lineH = font.lineHeight + 2;
+        int h = wrapped.size() * lineH + TT_PAD * 2 - 2;
+
+        var window = Minecraft.getInstance().getWindow();
+        int screenW = window.getGuiScaledWidth();
+        int screenH = window.getGuiScaledHeight();
+        int x = mx + 10;
+        int y = my - 12;
+        if (x + w > screenW - 2) x = mx - w - 6;
+        if (y + h > screenH - 2) y = my - h - 6;
+        x = Math.max(2, Math.min(x, screenW - w - 2));
+        y = Math.max(2, Math.min(y, screenH - h - 2));
+
+        g.flush();
+        // 物品图标是在 z≈100~200 上画的（GuiGraphics#renderItem 自己会抬 z），
+        // 浮窗若留在 z=0 会被图标按深度盖住、只露出底下的深色块。
+        // 这里整体抬到 z=400（原版 tooltip 用的也是这个层级）。
+        g.pose().pushPose();
+        g.pose().translate(0.0F, 0.0F, 400.0F);
+        // 外阴影 → 底 → 边框
+        g.fill(x + 2, y + 2, x + w + 2, y + h + 2, 0x50000000);
+        g.fill(x, y, x + w, y + h, 0xF2181828);
+        g.fill(x, y, x + w, y + 1, 0x40FFFFFF);
+        g.fill(x, y + h - 1, x + w, y + h, 0x80000000);
+        g.fill(x, y, x + 1, y + h, 0x30FFFFFF);
+        g.fill(x + w - 1, y, x + w, y + h, 0x80000000);
+        if (accent != 0) {
+            g.fill(x + 1, y, x + w - 1, y + 1, (accent & 0x00FFFFFF) | 0x60000000);
+        }
+
+        int ty = y + TT_PAD;
+        for (String line : wrapped) {
+            // § 颜色码交给字体渲染器；阴影在深色底上更容易读
+            g.drawString(font, line, x + TT_PAD, ty, PRIMARY, true);
+            ty += lineH;
+        }
+        g.pose().popPose();
+        g.flush();
     }
 
     /**

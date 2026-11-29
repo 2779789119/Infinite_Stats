@@ -17,9 +17,12 @@ import java.util.Set;
  * {@link TaczCameraRecoilMixin} / {@link SbwGunDataMixin} / {@link SbwGunItemMixin} /
  * {@link SbwClientEventHandlerMixin} / {@link SbwVehicleMixin} /
  * {@link SbwVehicleEnergyStorageMixin} / {@link CreateKineticNetworkMixin} /
- * {@link CreateKineticBlockEntityMixin} / {@link SevenfoldBladeCombatMixin}）的目标类分别在
- * {@code com.tacz.*}、{@code com.atsuishio.superbwarfare.*}、{@code com.simibubi.create.*}
- * 与 {@code cn.blockforge.generated.sevenfoldblade.*} 下。
+ * {@link CreateKineticBlockEntityMixin} / {@link SevenfoldBladeCombatMixin} /
+ * {@link BDStackHandlerMixin} / {@link BDUnifiedStorageMixin} / {@link BDMergeGuardMixin} /
+ * {@link FtbQuestsInventoryMixin}）的目标类分别在
+ * {@code com.tacz.*}、{@code com.atsuishio.superbwarfare.*}、{@code com.simibubi.create.*}、
+ * {@code cn.blockforge.generated.sevenfoldblade.*}、{@code com.wintercogs.beyonddimensions.*}
+ * 与 {@code dev.ftb.mods.ftbquests.*} 下。
  * 对应模组没装时这些类根本不存在，Mixin 会在应用阶段抛
  * {@code ClassMetadataNotFoundException}，在 required 配置里这会直接让游戏起不来 ——
  * 而「本模组无需任何前置」是明确承诺，绝不能让一个可选联动把整包拖崩。
@@ -41,7 +44,9 @@ public class InfiniteStatsMixinPlugin implements IMixinConfigPlugin {
             "com.tacz.", "tacz",
             "com.atsuishio.superbwarfare.", "superbwarfare",
             "com.simibubi.create.", "create",
-            "cn.blockforge.generated.sevenfoldblade.", "sevenfold_blade"
+            "cn.blockforge.generated.sevenfoldblade.", "sevenfold_blade",
+            "com.wintercogs.beyonddimensions.", "beyonddimensions",
+            "dev.ftb.mods.ftbquests.", "ftbquests"
     );
 
     @Override

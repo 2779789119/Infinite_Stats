@@ -113,6 +113,24 @@ public final class ItemBag {
     }
 
     /**
+     * 某个条目当前有多少个（只看物品与 NBT）。
+     * <p>
+     * 供外部存储做「模拟提取」用：RS / BD 在预览或自动合成时会先问能取多少，
+     * 不能真的扣。
+     */
+    public long count(ItemStack template) {
+        if (template == null || template.isEmpty()) return 0L;
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(template.getItem());
+        if (id == null) return 0L;
+        List<Entry> list = buckets.get(id);
+        if (list == null) return 0L;
+        for (Entry e : list) {
+            if (ItemStack.isSameItemSameTags(e.proto, template)) return e.count;
+        }
+        return 0L;
+    }
+
+    /**
      * 取出物品。
      *
      * @param template 模板（只看物品与 NBT，不看数量）

@@ -14,6 +14,9 @@
     "FishingHookAccessor",
     "LivingEntityAccessor",
     "PlayerDieMixin",
+    "PlayerMixin",
+    "FireBlockMixin",
+    "LevelMixin",
     "RespawnGuardMixin",
     "InventoryChangeMixin",
     "ItemStackMixin",
@@ -27,7 +30,15 @@
     "SbwVehicleEnergyStorageMixin",
     "CreateKineticNetworkMixin",
     "CreateKineticBlockEntityMixin",
-    "SevenfoldBladeCombatMixin"
+    "SevenfoldBladeCombatMixin",
+    "ResultSlotMixin",
+    "TransientCraftingContainerMixin",
+    "BDStackHandlerMixin",
+    "BDUnifiedStorageMixin",
+    "BDMergeGuardMixin",
+    "FtbQuestsInventoryMixin",
+    "FtbQuestsItemTaskMixin",
+    "FtbTaskSequenceAccessor"
   ],
   "client": [
     "GuiGraphicsTooltipMixin",

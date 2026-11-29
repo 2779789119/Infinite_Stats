@@ -71,6 +71,7 @@ public final class AutoDeposit {
         if (player == null) return;
         DIRTY.remove(player.getUUID());
         LAST_RUN.remove(player.getUUID());
+        TomsStorageNetworkBridge.forget(player);
     }
 
     /**
@@ -212,8 +213,8 @@ public final class AutoDeposit {
         }
 
         if (id == null) return false;
-        // 汤姆存储的无线终端（该桥未暴露查找方法，按命名空间 + 路径识别）
-        if ("toms_storage".equals(id.getNamespace()) && id.getPath().contains("wireless")) return true;
+        // 汤姆存储的无线终端（普通 / 高级）：modid 为 toms_storage，路径以 wireless_terminal 结尾
+        if (TomsStorageNetworkBridge.isWirelessTerminal(stack)) return true;
         return idBlacklist.contains(idStr);
     }
 }

@@ -45,6 +45,9 @@ public final class BDNetworkBridge {
     private static Method toStack;
     private static Method isEmpty;
     private static Method getKey;
+    private static Method getNetId;
+    private static Method keyReadOnlyStack;
+    private static java.lang.reflect.Constructor<?> keyAmountCtor;
     private static boolean initialized = false;
 
     private BDNetworkBridge() {
@@ -71,6 +74,9 @@ public final class BDNetworkBridge {
             toStack = keyAmountClass.getMethod("toStack");
             isEmpty = keyAmountClass.getMethod("isEmpty");
             getKey = keyAmountClass.getMethod("key");
+            getNetId = dnClass.getMethod("getId");
+            keyReadOnlyStack = iKeyClass.getMethod("getReadOnlyStack");
+            keyAmountCtor = keyAmountClass.getConstructor(iKeyClass, long.class);
             return true;
         } catch (Throwable t) {
             LOGGER.error("[BDNetworkBridge] 初始化 Beyond Dimensions API 反射失败", t);
@@ -126,13 +132,18 @@ public final class BDNetworkBridge {
 
     /** 将物品存入网络。返回未能存入的剩余（null / 空表示全部存入）。 */
     public static ItemStack insert(Object network, ItemStack stack) {
+        return insert(network, stack, false);
+    }
+
+    /** 将物品存入网络；{@code simulate=true} 时只问能不能收、不动网络。 */
+    public static ItemStack insert(Object network, ItemStack stack, boolean simulate) {
         if (network == null || stack.isEmpty()) return stack;
         try {
             Object storage = getUnifiedStorage.invoke(network);
             if (storage == null) return stack;
             Object key = itemStackKeyClass.getConstructor(ItemStack.class).newInstance(stack);
             // insert 返回“剩余（未被接受）”的 KeyAmount
-            Object ka = insert.invoke(storage, key, (long) stack.getCount(), false);
+            Object ka = insert.invoke(storage, key, (long) stack.getCount(), simulate);
             if (ka == null || (boolean) isEmpty.invoke(ka)) return ItemStack.EMPTY;
             Object remaining = toStack.invoke(ka);
             return remaining instanceof ItemStack s ? s : ItemStack.EMPTY;
@@ -141,8 +152,23 @@ public final class BDNetworkBridge {
         }
     }
 
-    /** 列出网络中所有物品（每种一份，count 为网络内总数，仅物品类）。 */
+    /**
+     * 列出网络中<b>原生</b>的物品（每种一份，count 为网络内总数，仅物品类）。
+     * <p>
+     * 刻意屏蔽中转站合并进来的 RS 条目：这个方法被「背包的网络页」「随身工作台」等
+     * 通用取物路径使用，若把中转条目也列出来，同一物品会被两边的网络各列一次，
+     * 数量还会翻倍。要看带中转的完整视图，请走 BD 终端本身（由 Mixin 合并）。
+     */
     public static List<ItemStack> listItems(Object network) {
+        StorageRelay.enterNativeView();
+        try {
+            return listItemsRaw(network);
+        } finally {
+            StorageRelay.exitNativeView();
+        }
+    }
+
+    private static List<ItemStack> listItemsRaw(Object network) {
         List<ItemStack> result = new ArrayList<>();
         if (network == null) return result;
         try {
@@ -163,5 +189,106 @@ public final class BDNetworkBridge {
             // 忽略
         }
         return result;
+    }
+
+    // ================== 中转站（RS ↔ BD）用的底层原语 ==================
+
+    /** 网络 id（存档名 {@code BDNet_<id>} 里的那个数字）；取不到返回 -1。 */
+    public static int netIdOf(Object network) {
+        if (!ensureInit() || network == null) return -1;
+        try {
+            Object id = getNetId.invoke(network);
+            return id instanceof Integer i ? i : -1;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** 取网络背后的统一存储对象（运行时为 UnifiedStorage）。 */
+    public static Object unifiedStorageOf(Object network) {
+        if (!ensureInit() || network == null) return null;
+        try {
+            return getUnifiedStorage.invoke(network);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 把物品包成 BD 的物品键（ItemStackKey）。 */
+    public static Object itemStackKey(ItemStack stack) {
+        if (!ensureInit() || stack.isEmpty()) return null;
+        try {
+            return itemStackKeyClass.getConstructor(ItemStack.class).newInstance(stack);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 构造 KeyAmount（键 + 数量）。 */
+    public static Object keyAmount(Object key, long amount) {
+        if (!ensureInit() || key == null || amount <= 0L) return null;
+        try {
+            return keyAmountCtor.newInstance(key, amount);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** KeyAmount 里的键。 */
+    public static Object keyOf(Object keyAmount) {
+        if (!ensureInit() || keyAmount == null) return null;
+        try {
+            return getKey.invoke(keyAmount);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** KeyAmount 里的数量。 */
+    public static long amountOf(Object keyAmount) {
+        if (!ensureInit() || keyAmount == null) return 0L;
+        try {
+            Object v = keyAmountClass.getMethod("amount").invoke(keyAmount);
+            return v instanceof Long l ? l : 0L;
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
+
+    /** 该键是否是物品键（流体 / 能量等其它资源一律跳过）。 */
+    public static boolean isItemKey(Object key) {
+        return ensureInit() && key != null && itemStackKeyClass.isInstance(key);
+    }
+
+    /** 键对应的物品原型（数量为 1）；不是物品键时返回空。 */
+    public static ItemStack stackOfKey(Object key) {
+        if (!isItemKey(key)) return ItemStack.EMPTY;
+        try {
+            Object stack = keyReadOnlyStack.invoke(key);
+            if (stack instanceof ItemStack s && !s.isEmpty()) {
+                ItemStack copy = s.copy();
+                copy.setCount(1);
+                return copy;
+            }
+            return ItemStack.EMPTY;
+        } catch (Throwable t) {
+            return ItemStack.EMPTY;
+        }
+    }
+
+    /** 从网络提取，{@code simulate=true} 时只问能给多少、不动网络。 */
+    public static ItemStack extract(Object network, ItemStack template, int count, boolean simulate) {
+        if (network == null || template.isEmpty() || count <= 0) return ItemStack.EMPTY;
+        try {
+            Object storage = getUnifiedStorage.invoke(network);
+            if (storage == null) return ItemStack.EMPTY;
+            Object key = itemStackKeyClass.getConstructor(ItemStack.class).newInstance(template);
+            Object ka = extract.invoke(storage, key, (long) count, simulate);
+            if (ka == null || (boolean) isEmpty.invoke(ka)) return ItemStack.EMPTY;
+            Object stack = toStack.invoke(ka);
+            return stack instanceof ItemStack s ? s : ItemStack.EMPTY;
+        } catch (Throwable t) {
+            return ItemStack.EMPTY;
+        }
     }
 }

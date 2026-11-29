@@ -75,8 +75,18 @@ public final class ItemBagPickupHandler {
 
         int moved = (int) (before - remaining);
         event.setCanceled(true);
-        // 物品实体里剩下的部分（正常为 0）会留在原地，下一 tick 还能再捡
-        player.take(itemEntity, moved);
+        // 只从地上的物品实体里扣掉，绝对不能再调 Player#take：
+        // take 会把拆分出来的栈 add 进玩家 36 格，于是「无尽背包 +1、玩家背包也 +1」，
+        // 玩家再点一次「全部存入」就把玩家背包那份又收进来 —— 反复操作数量会翻几十倍。
+        ItemStack inEntity = itemEntity.getItem();
+        ItemStack taken = inEntity.split(moved);
+        if (inEntity.isEmpty()) itemEntity.discard();
+        if (!taken.isEmpty()) {
+            player.awardStat(net.minecraft.stats.Stats.ITEM_PICKED_UP.get(taken.getItem()), taken.getCount());
+        }
+        // FTB Quests 的物品检测任务只扫原版物品栏，自动拾取完全不动物品栏，
+        // 不主动戳一下的话任务进度会一直停在旧值（内部有 1 秒节流）
+        com.infinitestats.compat.FtbQuestsCompat.notifyBagChanged(player);
         SoundSource source = SoundSource.PLAYERS;
         player.level().playSound(null, player.blockPosition(), SoundEvents.ITEM_PICKUP, source,
                 0.2F, 1.0F + (player.getRandom().nextFloat() - 0.5F) * 0.4F);

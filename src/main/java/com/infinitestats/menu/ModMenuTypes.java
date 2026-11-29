@@ -55,4 +55,13 @@ public final class ModMenuTypes {
     public static final RegistryObject<MenuType<PortableInfuserMenu>> PORTABLE_ENCHANTING_MENU =
             MENU_TYPES.register("portable_enchanting_menu", () -> IForgeMenuType.create(
                     (windowId, inv, data) -> new PortableInfuserMenu(windowId, inv)));
+
+    /**
+     * 「无尽背包」界面下方 36 格物品栏的容器菜单（{@link ItemBagMenu}）。
+     * <p>
+     * 界面是自绘的，这个菜单只负责槽位同步与原版点击；打开数据是一个字节的「关闭后回哪」。
+     */
+    public static final RegistryObject<MenuType<ItemBagMenu>> ITEM_BAG_MENU =
+            MENU_TYPES.register("item_bag_menu", () -> IForgeMenuType.create(
+                    (windowId, inv, data) -> new ItemBagMenu(windowId, inv, data.readByte())));
 }

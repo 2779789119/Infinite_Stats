@@ -49,13 +49,23 @@ public final class RSNetworkBridge {
 
     private static Boolean rsLoaded;
     private static Object actionPerform;
+    private static Object actionSimulate;
     private static Method apiInstance;
     private static Method getNetMgr;
     private static Method getNet;
     private static Method netExtract;
     private static Method netInsert;
     private static Method netGetItemCache;
+    private static Method netGetLevel;
+    private static Method netGetPosition;
     private static Method cacheGetList;
+    private static Method cacheGetStorages;
+    private static Method cacheSort;
+    private static Method cacheAdd;
+    private static Method cacheRemove;
+    private static Method cacheFlush;
+    private static Method cacheReAttach;
+    private static Method storageGetStacks;
     private static Method listGetStacks;
     private static boolean initialized = false;
 
@@ -83,6 +93,7 @@ public final class RSNetworkBridge {
             Class<?> serverLevelClz = Class.forName(SERVER_LEVEL_CLASS);
             Class<?> blockPosClz = Class.forName(BLOCKPOS_CLASS);
             actionPerform = actionClz.getField("PERFORM").get(null);
+            actionSimulate = actionClz.getField("SIMULATE").get(null);
             // 通过 RS 公开 API：API.instance().getNetworkManager(ServerLevel).getNetwork(BlockPos)
             apiInstance = apiClz.getMethod("instance");
             getNetMgr = irsApiClz.getMethod("getNetworkManager", serverLevelClz);
@@ -90,8 +101,19 @@ public final class RSNetworkBridge {
             netExtract = inet.getMethod("extractItem", ItemStack.class, int.class, actionClz);
             netInsert = inet.getMethod("insertItem", ItemStack.class, int.class, actionClz);
             netGetItemCache = inet.getMethod("getItemStorageCache");
+            netGetLevel = inet.getMethod("getLevel");
+            netGetPosition = inet.getMethod("getPosition");
             Class<?> cacheClz = netGetItemCache.getReturnType();
             cacheGetList = cacheClz.getMethod("getList");
+            cacheGetStorages = cacheClz.getMethod("getStorages");
+            cacheSort = cacheClz.getMethod("sort");
+            // IStorageCache.add(T,int,boolean,boolean) —— T 被擦除成 Object
+            cacheAdd = cacheClz.getMethod("add", Object.class, int.class, boolean.class, boolean.class);
+            cacheRemove = cacheClz.getMethod("remove", Object.class, int.class, boolean.class);
+            cacheFlush = cacheClz.getMethod("flush");
+            cacheReAttach = cacheClz.getMethod("reAttachListeners");
+            storageGetStacks = Class.forName("com.refinedmods.refinedstorage.api.storage.IStorage")
+                    .getMethod("getStacks");
             Class<?> listClz = cacheGetList.getReturnType();
             // IStackList 同时有 getStacks()（无参，列出全部）与 getStacks(T)（有参，按物品过滤）
             // 两个重载。必须用无参版本；若用 findMethod 遍历 getMethods() 命中 1 参版本，
@@ -401,5 +423,126 @@ public final class RSNetworkBridge {
             // 忽略
         }
         return result;
+    }
+
+    // ================== 中转站（RS ↔ BD）用的底层原语 ==================
+
+    /** RS 的 {@code Action.PERFORM}。 */
+    public static Object performAction() {
+        return actionPerform;
+    }
+
+    /**
+     * 网络的身份键（维度 + 坐标）。只用于中转站的配对表，
+     * 反射失败时退化成实例身份，仍然稳定。
+     */
+    public static String networkKey(Object network) {
+        if (network == null || !ensureInit()) return null;
+        try {
+            Object level = netGetLevel.invoke(network);
+            Object pos = netGetPosition.invoke(network);
+            Object dim = level.getClass().getMethod("dimension").invoke(level);
+            return dim + "@" + pos;
+        } catch (Throwable t) {
+            return "net@" + System.identityHashCode(network);
+        }
+    }
+
+    /** RS 的 {@code Action.SIMULATE}。 */
+    public static Object simulateAction() {
+        return actionSimulate;
+    }
+
+    /** 网络的物品存储列表（返回内部活表，可直接增删）。 */
+    @SuppressWarnings("unchecked")
+    public static List<Object> storageList(Object network) {
+        if (network == null || !ensureInit()) return null;
+        try {
+            Object cache = netGetItemCache.invoke(network);
+            Object list = cacheGetStorages.invoke(cache);
+            return list instanceof List ? (List<Object>) list : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 按优先级重排存储列表（插入新存储后要排一次，取物顺序才对）。 */
+    public static void sortStorages(Object network) {
+        if (network == null || !ensureInit()) return;
+        try {
+            cacheSort.invoke(netGetItemCache.invoke(network));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 往缓存清单里加条目（{@code rebuilding=true} 时不发增量，由调用方整表重发）。 */
+    public static void cacheAdd(Object network, ItemStack stack, int size, boolean rebuilding) {
+        if (network == null || stack.isEmpty() || size <= 0 || !ensureInit()) return;
+        try {
+            cacheAdd.invoke(netGetItemCache.invoke(network), stack, size, rebuilding, false);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 从缓存清单里减条目。 */
+    public static void cacheRemove(Object network, ItemStack stack, int size) {
+        if (network == null || stack.isEmpty() || size <= 0 || !ensureInit()) return;
+        try {
+            cacheRemove.invoke(netGetItemCache.invoke(network), stack, size, false);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 把攒下的增量一次性推给已打开的终端。 */
+    public static void cacheFlush(Object network) {
+        if (network == null || !ensureInit()) return;
+        try {
+            cacheFlush.invoke(netGetItemCache.invoke(network));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 让已打开的终端整表重发（等于 RS 自己的 {@code reAttachListeners}）。 */
+    public static void cacheReAttach(Object network) {
+        if (network == null || !ensureInit()) return;
+        try {
+            cacheReAttach.invoke(netGetItemCache.invoke(network));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 枚举网络里<b>原生</b>存储的物品 —— 跳过中转站插进去的代理，
+     * 否则「BD 里显示的 RS 物品」会被当成 RS 自己的东西再喂回 BD，数量翻倍。
+     */
+    public static List<ItemStack> nativeItems(Object network) {
+        List<ItemStack> out = new ArrayList<>();
+        List<Object> storages = storageList(network);
+        if (storages == null || storageGetStacks == null) return out;
+        for (Object storage : storages) {
+            if (storage == null) continue;
+            if (java.lang.reflect.Proxy.isProxyClass(storage.getClass())) continue;
+            try {
+                Object stacks = storageGetStacks.invoke(storage);
+                if (!(stacks instanceof Iterable)) continue;
+                for (Object o : (Iterable<?>) stacks) {
+                    if (o instanceof ItemStack s && !s.isEmpty()) out.add(s);
+                }
+            } catch (Throwable ignored) {
+                // 单个存储枚举失败，跳过
+            }
+        }
+        return out;
+    }
+
+    /** 用调用方给的 {@code Action}（PERFORM / SIMULATE）从网络提取。 */
+    public static ItemStack extractWithAction(Object network, ItemStack proto, int amount, Object action) {
+        if (network == null || proto.isEmpty() || amount <= 0 || action == null) return ItemStack.EMPTY;
+        try {
+            Object result = netExtract.invoke(network, proto.copyWithCount(1), amount, action);
+            return result instanceof ItemStack s ? s : ItemStack.EMPTY;
+        } catch (Throwable t) {
+            return ItemStack.EMPTY;
+        }
     }
 }

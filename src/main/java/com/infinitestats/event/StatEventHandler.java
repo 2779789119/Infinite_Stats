@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import com.infinitestats.Config;
 import com.infinitestats.InfiniteStats;
 import com.infinitestats.compat.CuriosBridge;
+import com.infinitestats.compat.StorageRelay;
 import com.infinitestats.handler.*;
 import com.infinitestats.network.NetworkHandler;
 import com.infinitestats.stats.PlayerStats;
@@ -1433,7 +1434,14 @@ public final class StatEventHandler {
         if (event.phase == TickEvent.Phase.END) {
             AttackHandler.clearPendingTrueDamage();
             MELEE_TRUE_DAMAGE_DONE.remove();
+            // 中转站（RS ↔ BD）每秒刷新一次配对与两侧的物品视图
+            StorageRelay.onServerTick();
         }
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(net.minecraftforge.event.server.ServerStoppedEvent event) {
+        StorageRelay.onServerStopped();
     }
 
     // ========== 负面效果拦截 ==========

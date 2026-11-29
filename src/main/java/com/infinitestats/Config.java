@@ -26,7 +26,7 @@ public final class Config {
     //   BD       - Beyond Dimensions（玩家维度网络，跨维度、无需终端）
     //   AE2      - Applied Energistics 2（需持有已链接的无线终端）
     //   BACKPACK - Sophisticated Backpacks（装备在身上 / Curios 背部槽的背包）
-    //   TOMS     - Tom's Storage（手持已绑定无线终端，或站在存储终端范围内）
+    //   TOMS     - Tom's Storage（背包/饰品栏携带已绑定无线终端，或站在库存连接器 / 存储终端附近）
     // 列表中未出现的桥接将不会被自动选中；未知项会被忽略。
     public static ForgeConfigSpec.ConfigValue<List<? extends String>> NETWORK_PRIORITY;
 
@@ -197,6 +197,9 @@ public final class Config {
     /** 拾取黑名单：命中的物品仍按原版进背包（物品 ID，前缀 {@code #} 表示标签）。 */
     public static ForgeConfigSpec.ConfigValue<List<? extends String>> ITEM_BAG_PICKUP_BLACKLIST;
 
+    /** true = 开启「中转站」：RS 网络与 BD 维度网络按玩家配对，互相能看见、能取对方的物品。 */
+    public static ForgeConfigSpec.BooleanValue STORAGE_RELAY_ENABLED;
+
     // ========== 自动钓鱼设置 ==========
 
     /** 自动钓鱼：收杆后重新抛竿的最短延迟（tick）。 */
@@ -214,6 +217,11 @@ public final class Config {
 
     /** 每个维度最多可同时强加载的区块数量。 */
     public static ForgeConfigSpec.IntValue CHUNK_LOADER_MAX_FORCED_CHUNKS;
+
+    // ========== 私人维度设置 ==========
+
+    /** 「传送到私人维度」的地形：mainland = 平坦大陆（默认），island = 小空岛。 */
+    public static ForgeConfigSpec.ConfigValue<String> PRIVATE_DIMENSION_MODE;
 
     // ========== 额外打击设置 ==========
 
@@ -657,6 +665,13 @@ public final class Config {
                 .comment("拾取黑名单：这些物品即使解锁了背包也仍然按原版进物品栏。",
                          "物品 ID 用 minecraft:diamond 这种写法；以 # 开头表示物品标签，如 #minecraft:coals。")
                 .defineList("itemBagPickupBlacklist", List.<String>of(), o -> o instanceof String);
+        STORAGE_RELAY_ENABLED = builder
+                .comment("是否开启「中转站」：让 RS（精致存储）与 BD（维度网络）互相看见对方的物品。",
+                         "开启后（默认），玩家身上的 BD 维度网络与已绑定的 RS 无线终端所指向的网络自动配对：",
+                         "RS 终端里能列出 BD 的物品并直接取用，BD 终端里也能列出 RS 的物品并直接取用。",
+                         "配对只发生在同一个玩家身上，多人服不会串到别人的网络；按玩家配对，不需要摆放任何方块。",
+                         "关闭后两侧立刻断开，各自回到原样。")
+                .define("storageRelayEnabled", true);
         builder.pop();
 
         // 自动钓鱼设置
@@ -686,6 +701,17 @@ public final class Config {
                          "强加载的区块即使附近没有玩家也会被服务端持续加载，数量越多服务器负担越重，",
                          "因此这里做硬性上限，防止误操作拖垮服务器。")
                 .defineInRange("maxForcedChunks", 16, 1, 256);
+        builder.pop();
+
+        // 私人维度设置（传送点面板右上角「传送到私人维度」用）
+        builder.push("PrivateDimension");
+        PRIVATE_DIMENSION_MODE = builder
+                .comment("「传送到私人维度」使用的地形。",
+                        "mainland = 平坦大陆（默认）：无限平坦草地，每位玩家分配到互不相邻的一块区域。",
+                        "island   = 小空岛：虚空中的一座小浮岛，掉下虚空会自动送回岛上。",
+                        "只影响之后生成的区域，已生成的地形不会改变；改完下一次传送即生效。")
+                .define("mode", "mainland", o -> o instanceof String s
+                        && (s.equalsIgnoreCase("mainland") || s.equalsIgnoreCase("island")));
         builder.pop();
 
         // 额外打击设置

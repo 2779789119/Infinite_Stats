@@ -277,7 +277,7 @@ public final class PortableToolsScreen extends PanelScreen {
         switch (id) {
             case "item_bag" -> {
                 // 背包内容本来就只从服务端同步，界面纯客户端；打开时自己会请求一次全量
-                if (minecraft != null) minecraft.setScreen(new ItemBagScreen(this));
+                if (minecraft != null) ItemBagScreen.requestOpen(com.infinitestats.menu.ItemBagMenu.PARENT_TOOLS);
             }
             case "portable_crafting" ->
                     NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.CraftingOpenPacket());

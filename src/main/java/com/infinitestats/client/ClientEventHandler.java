@@ -197,7 +197,7 @@ public final class ClientEventHandler {
                         Component.translatable("message.infinitestats.bag.locked"), true);
                 break;
             }
-            mc.setScreen(new ItemBagScreen());
+            ItemBagScreen.requestOpen(com.infinitestats.menu.ItemBagMenu.PARENT_NONE);
         }
     }
 
@@ -228,6 +228,43 @@ public final class ClientEventHandler {
 
     private static final int BAG_BTN_W = 22;
     private static final int BAG_BTN_H = 18;
+
+    /**
+     * 给各种容器界面加一个「一键存入无尽背包」按钮。
+     * <p>
+     * 覆盖所有原版容器界面（箱子 / 熔炉 / 漏斗 / 工作台 / 各种模组机器……），
+     * 点击把<b>容器自己的槽位</b>收进无尽背包，玩家背包不动。
+     * <p>
+     * 排除玩家背包界面：那里已经有「打开无尽背包」的按钮，而且它的槽位是盔甲 / 副手 /
+     * 2×2 合成格，一键收会把身上的装备扒下来。创造模式物品栏同样排除 ——
+     * 那里列的是「所有物品」，收一次等于把创造栏整页抄进背包。
+     */
+    @SubscribeEvent
+    public static void onContainerScreenInit(net.minecraftforge.client.event.ScreenEvent.Init.Post event) {
+        if (!(event.getScreen() instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> screen)) {
+            return;
+        }
+        if (screen instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen) return;
+        if (screen instanceof net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (!bagUnlocked(mc)) return;
+
+        int x = screen.getGuiLeft() - 26;
+        if (x < 2) x = screen.getGuiLeft() + screen.getXSize() + 4;
+        x = net.minecraft.util.Mth.clamp(x, 0, screen.width - 24);
+        int y = net.minecraft.util.Mth.clamp(screen.getGuiTop(), 0, screen.height - 20);
+
+        net.minecraft.client.gui.components.Button button =
+                net.minecraft.client.gui.components.Button.builder(
+                                Component.translatable("gui.infinitestats.bag.deposit_short"),
+                                b -> NetworkHandler.CHANNEL.sendToServer(
+                                        new NetworkHandler.DepositContainerPacket()))
+                        .bounds(x, y, 24, 20)
+                        .tooltip(net.minecraft.client.gui.components.Tooltip.create(
+                                Component.translatable("gui.infinitestats.bag.deposit_tip")))
+                        .build();
+        event.addListener(button);
+    }
 
     /**
      * 在原版物品栏界面里挂一个「背包」入口 —— 玩家最自然的动作是打开 E 键物品栏，
@@ -261,7 +298,8 @@ public final class ClientEventHandler {
         net.minecraft.client.gui.components.Button button =
                 net.minecraft.client.gui.components.Button.builder(
                                 Component.translatable("gui.infinitestats.bag.button_short"),
-                                b -> mc.setScreen(new ItemBagScreen(screen)))
+                                b -> ItemBagScreen.requestOpen(
+                                        com.infinitestats.menu.ItemBagMenu.PARENT_INVENTORY))
                         .bounds(x, y, BAG_BTN_W, BAG_BTN_H)
                         .tooltip(net.minecraft.client.gui.components.Tooltip.create(
                                 Component.translatable("gui.infinitestats.bag.button_tip")))
@@ -278,7 +316,7 @@ public final class ClientEventHandler {
         if (!insideBagButton(event.getMouseX(), event.getMouseY())) return;
 
         if (event.getButton() == 0) {
-            Minecraft.getInstance().setScreen(new ItemBagScreen(event.getScreen()));
+            ItemBagScreen.requestOpen(com.infinitestats.menu.ItemBagMenu.PARENT_INVENTORY);
             event.setCanceled(true);
         } else if (event.getButton() == 1) {
             draggingBagButton = true;
@@ -729,6 +767,8 @@ public final class ClientEventHandler {
                 MenuScreens.register(ModMenuTypes.PORTABLE_ANVIL_MENU.get(), AnvilScreen::new);
                 // 随身进阶高级附魔台：自选附魔 / 修复 / 回收的自建界面（不再复用原版附魔界面）
                 MenuScreens.register(ModMenuTypes.PORTABLE_ENCHANTING_MENU.get(), PortableInfuserScreen::new);
+                // 无尽背包：界面仍是自绘 Screen（实现 MenuAccess），菜单只为下方 36 格原版槽位
+                MenuScreens.register(ModMenuTypes.ITEM_BAG_MENU.get(), ItemBagScreen::new);
             });
         }
 

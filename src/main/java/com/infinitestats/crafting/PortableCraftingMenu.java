@@ -189,11 +189,14 @@ public class PortableCraftingMenu extends AbstractContainerMenu {
             }
         }
         // 应用随身工作台物品倍率（影响每次合成的产出数量）
-        // 限制单次合成最大产出为一组，防止Shift合成时一次性产出过多物品导致卡顿
+        // 倍率不设上限：产出允许超过一组，取出时由背包分堆 / 存入存储网络处理
         if (!result.isEmpty()) {
-            int multiplier = (int) Math.max(1, stats.getCraftingMultiplier());
+            long multiplier = Math.max(1L, stats.getCraftingMultiplier());
+            long total = multiplier > Integer.MAX_VALUE / result.getCount()
+                    ? Integer.MAX_VALUE
+                    : (long) result.getCount() * multiplier;
             result = result.copy();
-            result.setCount(Math.min(result.getCount() * multiplier, result.getMaxStackSize()));
+            result.setCount((int) Math.max(1L, total));
         }
         resultSlots.setItem(0, result);
         setRemoteSlot(0, result);

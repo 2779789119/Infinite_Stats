@@ -2,10 +2,12 @@ package com.infinitestats.client;
 
 import com.infinitestats.compat.PinyinSearchBridge;
 import com.infinitestats.network.NetworkHandler;
+import com.infinitestats.network.PrivateDimensionPacket;
 import com.infinitestats.network.WaystoneEntry;
 import com.infinitestats.network.WaypointActionPacket;
 import com.infinitestats.stats.PlayerStatsProvider;
 import com.infinitestats.stats.Waypoint;
+import com.infinitestats.world.PrivateDimensionManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -38,6 +40,12 @@ public class WaypointScreen extends PanelScreen {
     private static final int SEARCH_H = 18;
     private static final int SORT_W = 84;
     private static final int LIST_TOP = 116;
+
+    /** 右上角「传送到私人维度 / 设置」两个按钮。 */
+    private static final int PRIVATE_BTN_W = 110;
+    private static final int SETTINGS_BTN_W = 50;
+    private static final int TOP_BTN_Y = 31;
+    private static final int TOP_BTN_H = 20;
 
     private static final int BG_PANEL = 0xE81A1A2E;
     private static final int BG_ROW = 0x50252535;
@@ -78,6 +86,13 @@ public class WaypointScreen extends PanelScreen {
     private int sortMode;
     private Button sortBtn;
     private String hoveredRowInfo;
+
+    /** 右上角的「传送到私人维度」（在私人维度里时变成「返回主世界」）。 */
+    private Button privateDimBtn;
+    /** 右上角的「设置」占位按钮。 */
+    private Button privateSettingsBtn;
+    /** 上一次画按钮时是否在私人维度里 —— 变了才改文字，避免每 tick 重建 Component。 */
+    private boolean privateInside;
 
     private Map<String, Waypoint> currentWaypoints = new HashMap<>();
     /** 服务端下发的「已激活传送石碑」（读自 {@link NetworkHandler#pendingWaystones}）。 */
@@ -135,6 +150,20 @@ public class WaypointScreen extends PanelScreen {
                 b -> saveCurrent()).bounds(leftPos + 220, topPos + 62, 120, 20).build();
         addRenderableWidget(saveBtn);
 
+        // 右上角：传送到私人维度 + 设置
+        privateInside = isInsidePrivate();
+        int settingsX = leftPos + GUI_W - 12 - SETTINGS_BTN_W;
+        privateDimBtn = addRenderableWidget(Button.builder(privateDimLabel(), b -> {
+            NetworkHandler.CHANNEL.sendToServer(new PrivateDimensionPacket());
+            playClickSound();
+        }).bounds(settingsX - 6 - PRIVATE_BTN_W, topPos + TOP_BTN_Y, PRIVATE_BTN_W, TOP_BTN_H).build());
+        addRenderableWidget(Button.builder(Component.translatable("button.infinitestats.wp_private_settings"), b -> {
+            playClickSound();
+            if (minecraft != null) {
+                minecraft.setScreen(new PrivateDimensionSettingsScreen(this));
+            }
+        }).bounds(settingsX, topPos + TOP_BTN_Y, SETTINGS_BTN_W, TOP_BTN_H).build());
+
         // 顺带要一次「已激活传送石碑」列表（没装传送石碑时服务端回空表）
         NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.WaystoneListRequestPacket());
 
@@ -157,6 +186,14 @@ public class WaypointScreen extends PanelScreen {
         if (pending != confirmPending) {
             confirmPending = pending;
             rebuildRows();
+        }
+        // 传进 / 传出私人维度后，右上角按钮要从「传送到私人维度」变成「返回主世界」（反之亦然）
+        boolean inside = isInsidePrivate();
+        if (inside != privateInside) {
+            privateInside = inside;
+            if (privateDimBtn != null) {
+                privateDimBtn.setMessage(privateDimLabel());
+            }
         }
     }
 
@@ -330,6 +367,18 @@ public class WaypointScreen extends PanelScreen {
         return names;
     }
 
+    /** 玩家当前是否就在私人维度里（决定右上角按钮是「进去」还是「回来」）。 */
+    private boolean isInsidePrivate() {
+        Player player = Minecraft.getInstance().player;
+        return player != null && PrivateDimensionManager.isPrivate(player.level());
+    }
+
+    private Component privateDimLabel() {
+        return Component.translatable(isInsidePrivate()
+                ? "button.infinitestats.wp_private_back"
+                : "button.infinitestats.wp_private_dim");
+    }
+
     private void saveCurrent() {
         Player player = Minecraft.getInstance().player;
         if (player == null) return;
@@ -392,13 +441,14 @@ public class WaypointScreen extends PanelScreen {
         graphics.drawCenteredString(font, Component.translatable("screen.infinitestats.waypoint").getString(),
                 leftPos + GUI_W / 2, topPos + 8, TEXT_GOLD);
 
-        // 当前位置信息
+        // 当前位置信息（右侧被「传送到私人维度 / 设置」两个按钮占着，太长就截断）
         Player player = Minecraft.getInstance().player;
         if (player != null) {
             String dim = player.level().dimension().location().toString();
             String pos = String.format("%.1f, %.1f, %.1f", player.getX(), player.getY(), player.getZ());
             graphics.drawString(font,
-                    Component.translatable("gui.infinitestats.wp_current", dim, pos).getString(),
+                    truncate(Component.translatable("gui.infinitestats.wp_current", dim, pos).getString(),
+                            GUI_W - 12 - SETTINGS_BTN_W - 6 - PRIVATE_BTN_W - 6 - 12),
                     leftPos + 12, topPos + 34, TEXT_SECONDARY);
         }
 

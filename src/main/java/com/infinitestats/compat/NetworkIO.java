@@ -5,10 +5,13 @@ import net.minecraft.world.item.ItemStack;
 
 import com.infinitestats.Config;
 import com.infinitestats.stats.PlayerStatsProvider;
+import net.minecraft.world.item.Item;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 统一网络存储外观：自动在 Refined Storage、Beyond Dimensions、Applied Energistics 2、
@@ -173,7 +176,8 @@ public final class NetworkIO {
             case 0: return RSNetworkBridge.extract(h.net, template, count);
             case 1: return BDNetworkBridge.extract(h.net, template, count);
             case 2: return AE2NetworkBridge.extract(h.net, template, count);
-            case 3: return BackpackNetworkBridge.extract(h.net, template, count);
+            case 3:
+            case 4: return BackpackNetworkBridge.extract(h.net, template, count); // 背包 / Tom's Storage 均为 IItemHandler 列表
             case 5: return ItemBagBridge.extract(h.net, template, count);
             default: return BackpackNetworkBridge.extract(h.net, template, count);
         }
@@ -184,7 +188,8 @@ public final class NetworkIO {
             case 0: return RSNetworkBridge.insert(h.net, stack);
             case 1: return BDNetworkBridge.insert(h.net, stack);
             case 2: return AE2NetworkBridge.insert(h.net, stack);
-            case 3: return BackpackNetworkBridge.insert(h.net, stack);
+            case 3:
+            case 4: return BackpackNetworkBridge.insert(h.net, stack); // 同上
             case 5: return ItemBagBridge.insert(h.net, stack);
             default: return BackpackNetworkBridge.insert(h.net, stack);
         }
@@ -192,35 +197,52 @@ public final class NetworkIO {
 
     private static List<ItemStack> listItemsSingle(NetworkHandle h) {
         switch (h.kind) {
-            case 0: return RSNetworkBridge.listItems(h.net);
+            // RS / BD 只列各自原生存储：中转站会让两边互相看见对方的东西，
+            // 这里再按“网络并集”列一遍就会同一物品出现两次、数量还翻倍。
+            case 0: return RSNetworkBridge.nativeItems(h.net);
             case 1: return BDNetworkBridge.listItems(h.net);
             case 2: return AE2NetworkBridge.listItems(h.net);
-            case 3: return BackpackNetworkBridge.listItems(h.net);
+            case 3:
+            case 4: return BackpackNetworkBridge.listItems(h.net); // 同上
             case 5: return ItemBagBridge.listItems(h.net);
             default: return BackpackNetworkBridge.listItems(h.net);
         }
     }
 
-    /** 合并相同物品（同物品同 NBT）的堆，避免多个网络下列表出现重复条目。 */
+    /**
+     * 合并相同物品（同物品同 NBT）的堆，避免多个网络下列表出现重复条目。
+     * <p>
+     * 用「物品 + NBT 哈希」分桶再做精确比较：网络里有几千种物品时，
+     * 逐个线性比对是平方复杂度，每秒刷新一次会明显卡顿。
+     */
     private static List<ItemStack> mergeStacks(List<ItemStack> src) {
+        Map<Long, List<ItemStack>> buckets = new HashMap<>();
         List<ItemStack> merged = new ArrayList<>();
         for (ItemStack s : src) {
             if (s.isEmpty()) continue;
-            boolean added = false;
-            for (ItemStack m : merged) {
+            long key = ((long) Item.getId(s.getItem()) << 32) ^ (s.getTag() == null ? 0 : s.getTag().hashCode());
+            List<ItemStack> bucket = buckets.computeIfAbsent(key, k -> new ArrayList<>(1));
+            ItemStack hit = null;
+            for (ItemStack m : bucket) {
                 if (ItemStack.isSameItemSameTags(m, s)) {
-                    m.grow(s.getCount());
-                    added = true;
+                    hit = m;
                     break;
                 }
             }
-            if (!added) merged.add(s.copy());
+            if (hit == null) {
+                ItemStack copy = s.copy();
+                bucket.add(copy);
+                merged.add(copy);
+            } else {
+                long total = (long) hit.getCount() + s.getCount();
+                hit.setCount((int) Math.min(total, Integer.MAX_VALUE));
+            }
         }
         return merged;
     }
 
     public static String noNetworkMessage() {
-        return "§c未检测到 RS 无线终端、refinedstorageaddons 无线合成网格、Beyond Dimensions 维度网络、AE2 无线终端、Sophisticated Backpacks 背包、附近/绑定的 Tom's Storage 存储终端，或已解锁的『无尽背包』";
+        return "§c未检测到 RS 无线终端、refinedstorageaddons 无线合成网格、Beyond Dimensions 维度网络、AE2 无线终端、Sophisticated Backpacks 背包、附近/绑定的 Tom's Storage 网络，或已解锁的『无尽背包』";
     }
 
     /**
@@ -266,7 +288,8 @@ public final class NetworkIO {
         if (TomsStorageNetworkBridge.isTSLoaded()) {
             List<?> ts = TomsStorageNetworkBridge.getHandlers(player);
             if (ts == null || ts.isEmpty()) {
-                sb.append("§e• 未检测到 Tom's Storage 终端：请手持已绑定的高级无线终端，或站在存储终端附近\n");
+                sb.append("§e• 未检测到 Tom's Storage 网络：请携带已绑定的高级无线终端（放背包/饰品栏也可），"
+                        + "或站在库存连接器 / 存储终端 8 格内\n");
             }
         }
         return sb.toString();
