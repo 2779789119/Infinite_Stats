@@ -1,13 +1,18 @@
 package com.infinitestats.network;
 
 import io.netty.buffer.Unpooled;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+
+import com.infinitestats.client.ClientRegistryAccess;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -74,19 +79,29 @@ public final class SimpleChannel {
         if (entry == null) {
             return;
         }
-        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.wrappedBuffer(payload.data()));
+        // 1.21.1 的物品/配方等流式编解码器要求 RegistryFriendlyByteBuf，
+        // 普通 FriendlyByteBuf 会让 ItemStack.STREAM_CODEC 直接抛类型错误。
+        RegistryAccess access = RegistryAccess.EMPTY;
+        try {
+            Player player = context.player();
+            if (player != null) access = player.level().registryAccess();
+        } catch (Throwable ignored) {
+            // 取不到玩家（极少见）时退回空注册表：普通物品照样能解，带附魔等注册表组件的条目会被丢弃
+        }
+        RegistryFriendlyByteBuf buf =
+                new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(payload.data()), access);
         Object msg = ((PacketDecoder<Object>) entry.decoder).decode(buf);
         ((PacketHandler<Object>) entry.handler).handle(msg, () -> new NetworkEvent.Context(context));
     }
 
     @SuppressWarnings("unchecked")
-    private RawPayload wrap(Object msg) {
+    private RawPayload wrap(Object msg, RegistryAccess access) {
         Integer id = idByClass.get(msg.getClass());
         if (id == null) {
             throw new IllegalArgumentException("Unregistered packet type: " + msg.getClass().getName());
         }
         Entry entry = byId.get(id);
-        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        RegistryFriendlyByteBuf buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), access);
         ((PacketEncoder<Object>) entry.encoder).encode(msg, buf);
         byte[] data = new byte[buf.readableBytes()];
         buf.readBytes(data);
@@ -94,14 +109,15 @@ public final class SimpleChannel {
     }
 
     public void sendToServer(Object msg) {
-        PacketDistributor.sendToServer(wrap(msg));
+        PacketDistributor.sendToServer(wrap(msg, ClientRegistryAccess.get()));
     }
 
     public void sendToPlayer(ServerPlayer player, Object msg) {
-        PacketDistributor.sendToPlayer(player, wrap(msg));
+        PacketDistributor.sendToPlayer(player, wrap(msg, player.level().registryAccess()));
     }
 
     public void sendToTrackingEntityAndSelf(Entity entity, Object msg) {
-        PacketDistributor.sendToPlayersTrackingEntityAndSelf(entity, wrap(msg));
+        PacketDistributor.sendToPlayersTrackingEntityAndSelf(entity,
+                wrap(msg, entity.level().registryAccess()));
     }
 }

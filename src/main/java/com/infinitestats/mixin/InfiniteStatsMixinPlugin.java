@@ -13,9 +13,9 @@ import java.util.Set;
  * Mixin 配置插件：只负责一件事 —— <b>针对第三方模组的 Mixin，目标模组不在场时干脆别应用</b>。
  * <p>
  * 为什么需要它：{@code infinitestats.mixins.json} 是 {@code "required": true} 的，而第三方联动
- * Mixin（{@link CreateKineticNetworkMixin} / {@link CreateKineticBlockEntityMixin}）的目标类在
- * {@code com.simibubi.create.*} 下。对应模组没装时这些类根本不存在，Mixin 会在应用阶段抛
- * {@code ClassMetadataNotFoundException}，在 required 配置里这会直接让游戏起不来 ——
+ * Mixin（机械动力、卓越前线、TACZ …）的目标类分别在 {@code com.simibubi.create.*} /
+ * {@code com.atsuishio.superbwarfare.*} / {@code com.tacz.guns.*} 下。对应模组没装时这些类根本不存在，
+ * Mixin 会在应用阶段抛 {@code ClassMetadataNotFoundException}，在 required 配置里这会直接让游戏起不来 ——
  * 而「本模组无需任何前置」是明确承诺，绝不能让一个可选联动把整包拖崩。
  * <p>
  * 判定按<b>目标类名前缀</b>而不是逐个 Mixin 类名：以后再加注入点（同一个模组或新模组）
@@ -36,7 +36,9 @@ public class InfiniteStatsMixinPlugin implements IMixinConfigPlugin {
      */
     private static final Map<String, String> GATED_PACKAGES = Map.of(
             "com.simibubi.create.", "create",
-            "com.atsuishio.superbwarfare.", "superbwarfare"
+            "com.atsuishio.superbwarfare.", "superbwarfare",
+            "com.tacz.guns.", "tacz",
+            "dev.ftb.mods.ftbquests.", "ftbquests"
     );
 
     @Override

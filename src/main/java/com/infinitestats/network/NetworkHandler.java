@@ -62,7 +62,8 @@ public final class NetworkHandler {
     // 8：新增 ExternalStatsSyncPacket（服务端下发外部属性清单）
     // 11：物品编辑器新增特殊标签界面 → 新增 EditItemTagsPacket
     // 12：移除内置 EMC 转化桌 → 删掉 8 个 EMC 数据包（包 id 全部前移，双端必须一起更新）
-    private static final String PROTOCOL_VERSION = "12";
+    // 13：新增「无尽背包」6 个包（动作 / 同步 / 打开菜单 / 容器一键存包 / 滑动取存）
+    private static final String PROTOCOL_VERSION = "14";
     public static final SimpleChannel CHANNEL = new SimpleChannel(
             ResourceLocation.fromNamespaceAndPath(InfiniteStats.MODID, "main"),
             () -> PROTOCOL_VERSION,
@@ -470,6 +471,68 @@ public final class NetworkHandler {
                 UpdateOreVisionConfigPacket::encode,
                 UpdateOreVisionConfigPacket::decode,
                 UpdateOreVisionConfigPacket::handle);
+
+        // ========== 无尽背包 ==========
+        CHANNEL.registerMessage(packetId++, ItemBagActionPacket.class,
+                ItemBagActionPacket::encode,
+                ItemBagActionPacket::decode,
+                ItemBagActionPacket::handle);
+        CHANNEL.registerMessage(packetId++, SyncItemBagPacket.class,
+                SyncItemBagPacket::encode,
+                SyncItemBagPacket::decode,
+                SyncItemBagPacket::handle);
+        CHANNEL.registerMessage(packetId++, OpenBagPacket.class,
+                OpenBagPacket::encode,
+                OpenBagPacket::decode,
+                OpenBagPacket::handle);
+        CHANNEL.registerMessage(packetId++, DepositContainerPacket.class,
+                DepositContainerPacket::encode,
+                DepositContainerPacket::decode,
+                DepositContainerPacket::handle);
+        CHANNEL.registerMessage(packetId++, SwipeWithdrawPacket.class,
+                SwipeWithdrawPacket::encode,
+                SwipeWithdrawPacket::decode,
+                SwipeWithdrawPacket::handle);
+        CHANNEL.registerMessage(packetId++, SwipeDepositPacket.class,
+                SwipeDepositPacket::encode,
+                SwipeDepositPacket::decode,
+                SwipeDepositPacket::handle);
+
+        // ========== 私人维度 ==========
+        CHANNEL.registerMessage(packetId++, PrivateDimensionPacket.class,
+                PrivateDimensionPacket::encode,
+                PrivateDimensionPacket::decode,
+                PrivateDimensionPacket::handle);
+        CHANNEL.registerMessage(packetId++, SyncPrivateDimensionSettingsPacket.class,
+                SyncPrivateDimensionSettingsPacket::encode,
+                SyncPrivateDimensionSettingsPacket::decode,
+                SyncPrivateDimensionSettingsPacket::handle);
+        CHANNEL.registerMessage(packetId++, UpdatePrivateDimensionSettingsPacket.class,
+                UpdatePrivateDimensionSettingsPacket::encode,
+                UpdatePrivateDimensionSettingsPacket::decode,
+                UpdatePrivateDimensionSettingsPacket::handle);
+    }
+
+    /** 把私人维度设置推给某个玩家（登录 / 换维度 / 改完之后）。 */
+    public static void sendPrivateSettings(ServerPlayer player) {
+        if (player == null) return;
+        MinecraftServer server = player.getServer();
+        if (server == null) return;
+        com.infinitestats.world.PrivateDimensionSettings settings =
+                com.infinitestats.world.PrivateDimensionSettings.get(server);
+        if (settings == null) return;
+        CHANNEL.sendToPlayer(player, SyncPrivateDimensionSettingsPacket.from(settings));
+    }
+
+    /** 把私人维度设置广播给所有玩家（有人改了设置之后）。 */
+    public static void broadcastPrivateSettings(MinecraftServer server) {
+        if (server == null) return;
+        com.infinitestats.world.PrivateDimensionSettings settings =
+                com.infinitestats.world.PrivateDimensionSettings.get(server);
+        if (settings == null) return;
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            CHANNEL.sendToPlayer(player, SyncPrivateDimensionSettingsPacket.from(settings));
+        }
     }
 
     /**
@@ -549,7 +612,7 @@ public final class NetworkHandler {
     }
 
     /** 受支持的存储键（与 NetworkIO / 配置 {@code NetworkPriority.networkPriority} 口径一致）。 */
-    private static final List<String> STORAGE_KEYS = List.of("RS", "AE2", "TOMS", "BACKPACK", "BD");
+    private static final List<String> STORAGE_KEYS = List.of("BAG", "RS", "AE2", "TOMS", "BACKPACK", "BD");
 
     /**
      * 客户端更新**某个功能**的存储优先级（作用域 + 存储键顺序，靠前者优先）。
@@ -1280,18 +1343,28 @@ public final class NetworkHandler {
 
     /** 客户端向服务器请求增减随身熔炉速度（消耗/返还可分配点数）。 */
     public static final class FurnaceSpeedPacket {
+        /** 单次请求最多调整的级数：客户端按住 Shift 即以此步长提交（与随身工作台一致）。 */
+        private static final int MAX_STEP = 10;
+
         private final boolean increase; // true=加速（消耗点数）；false=减速（返点数）
+        private final int amount;       // 本次请求调整的级数
 
         public FurnaceSpeedPacket(boolean increase) {
+            this(increase, 1);
+        }
+
+        public FurnaceSpeedPacket(boolean increase, int amount) {
             this.increase = increase;
+            this.amount = Math.max(1, Math.min(amount, MAX_STEP));
         }
 
         public static void encode(FurnaceSpeedPacket msg, FriendlyByteBuf buf) {
             buf.writeBoolean(msg.increase);
+            buf.writeVarInt(msg.amount);
         }
 
         public static FurnaceSpeedPacket decode(FriendlyByteBuf buf) {
-            return new FurnaceSpeedPacket(buf.readBoolean());
+            return new FurnaceSpeedPacket(buf.readBoolean(), buf.readVarInt());
         }
 
         public static void handle(FurnaceSpeedPacket msg, Supplier<NetworkEvent.Context> ctx) {
@@ -1305,28 +1378,34 @@ public final class NetworkHandler {
                     var furnace = stats.getFurnaceData();
                     int cost = Config.FURNACE_SPEED_COST.get();
 
+                    int level = furnace.getSpeedLevel();
                     if (msg.increase) {
-                        if (stats.getAvailablePoints() < cost) {
-                            player.sendSystemMessage(Component.literal(
-                                    "§c可分配点数不足，提升一级速度需 " + cost + " 点"));
+                        // 点数够几级就升几级，一级都升不动时才提示
+                        long affordable = Math.min(msg.amount, stats.getAvailablePoints() / cost);
+                        int step = (int) Math.min(affordable, (Integer.MAX_VALUE - 1L) - level);
+                        if (step <= 0) {
+                            if (affordable <= 0) {
+                                player.sendSystemMessage(Component.literal(
+                                        "§c可分配点数不足，提升一级速度需 " + cost + " 点"));
+                            }
                             return;
                         }
-                        if (furnace.getSpeedLevel() >= Integer.MAX_VALUE - 1) return;
-                        furnace.setSpeedLevel(furnace.getSpeedLevel() + 1);
+                        furnace.setSpeedLevel(level + step);
                         stats.recalculateAvailablePoints();
                         player.sendSystemMessage(Component.literal(
                                 "§a熔炉加速至 §f×" + furnace.getSpeedMultiplier()
-                                        + "§a（消耗 " + cost + " 点）"));
+                                        + "§a（消耗 " + (long) cost * step + " 点）"));
                     } else {
-                        if (furnace.getSpeedLevel() <= 0) {
+                        int step = Math.min(msg.amount, level);
+                        if (step <= 0) {
                             player.sendSystemMessage(Component.literal("§e随身熔炉已处于普通速度"));
                             return;
                         }
-                        furnace.setSpeedLevel(furnace.getSpeedLevel() - 1);
+                        furnace.setSpeedLevel(level - step);
                         stats.recalculateAvailablePoints();
                         player.sendSystemMessage(Component.literal(
                                 "§a熔炉减速至 §f×" + furnace.getSpeedMultiplier()
-                                        + "§a（返还 " + cost + " 点）"));
+                                        + "§a（返还 " + (long) cost * step + " 点）"));
                     }
 
                     // 同步点数变动到客户端
@@ -2364,4 +2443,364 @@ public final class NetworkHandler {
         public java.util.List<String> getItemIds() { return itemIds; }
     }
 
+    /**
+     * 客户端 → 服务器：请求背包内容 / 取出某件物品 / 把身上物品全部收进背包。
+     * <p>
+     * 取出时传的是「模板」：只比对物品与组件，数量由 {@link #amount} 决定 ——
+     * 否则客户端手里的计数与服务端一有偏差就会取错东西。
+     */
+    public static final class ItemBagActionPacket {
+        public static final int REQUEST = 0;
+        public static final int WITHDRAW = 1;
+        public static final int DEPOSIT_ALL = 2;
+        /** 请求「存储网络」标签页的内容（RS / AE2 / BD / 汤姆 / 背包模组）。 */
+        public static final int REQUEST_NETWORK = 3;
+        /** 从「存储网络」里取出物品。 */
+        public static final int WITHDRAW_NETWORK = 4;
+        /** 把无尽背包里的物品存进外部存储网络。 */
+        public static final int DEPOSIT_NETWORK = 5;
+
+        private final int action;
+        private final ItemStack template;
+        private final int amount;
+        /** 网络标签页的搜索词（过滤在服务端做，见 ItemBagActions#syncNetwork）。 */
+        private final String query;
+        /** 网络标签页的排序模式。 */
+        private final int sortMode;
+
+        public ItemBagActionPacket(int action, ItemStack template, int amount) {
+            this(action, template, amount, "", com.infinitestats.bag.ItemBagActions.SORT_NAME_ASC);
+        }
+
+        public ItemBagActionPacket(int action, ItemStack template, int amount,
+                                   String query, int sortMode) {
+            this.action = action;
+            this.template = template == null ? ItemStack.EMPTY : template;
+            this.amount = amount;
+            this.query = query == null ? "" : query;
+            this.sortMode = sortMode;
+        }
+
+        /** 打开界面时请求一次全量内容。 */
+        public static ItemBagActionPacket request() {
+            return new ItemBagActionPacket(REQUEST, ItemStack.EMPTY, 0);
+        }
+
+        /** 切到「存储网络」标签页 / 改变搜索词与排序时请求一次网络内容。 */
+        public static ItemBagActionPacket requestNetwork(String query, int sortMode) {
+            return new ItemBagActionPacket(REQUEST_NETWORK, ItemStack.EMPTY, 0, query, sortMode);
+        }
+
+        public static void encode(ItemBagActionPacket msg, FriendlyByteBuf buf) {
+            buf.writeVarInt(msg.action);
+            // template 只是原型：数量单独用 amount 字段传。
+            // 这里必须把数量归 1 —— 流式编解码器按堆叠上限校验数量，列表里堆到上限以上的物品
+            // 会被读写不一致，服务端拿到的原型直接判空，表现为「点了没反应」。
+            ItemStack.OPTIONAL_STREAM_CODEC.encode((RegistryFriendlyByteBuf) buf,
+                    msg.template.isEmpty() ? ItemStack.EMPTY : msg.template.copyWithCount(1));
+            buf.writeVarInt(msg.amount);
+            buf.writeUtf(msg.query);
+            buf.writeVarInt(msg.sortMode);
+        }
+
+        public static ItemBagActionPacket decode(FriendlyByteBuf buf) {
+            return new ItemBagActionPacket(buf.readVarInt(),
+                    ItemStack.OPTIONAL_STREAM_CODEC.decode((RegistryFriendlyByteBuf) buf),
+                    buf.readVarInt(), buf.readUtf(), buf.readVarInt());
+        }
+
+        public static void handle(ItemBagActionPacket msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                ServerPlayer player = ctx.get().getSender();
+                if (player == null) return;
+                if (!com.infinitestats.bag.ItemBagActions.unlocked(player)) {
+                    player.displayClientMessage(
+                            Component.translatable("message.infinitestats.bag.locked"), true);
+                    CHANNEL.sendToPlayer(player,
+                            new SyncItemBagPacket(
+                                    com.infinitestats.bag.ItemBagProvider.SOURCE_BAG,
+                                    List.of(), true, true, 0));
+                    return;
+                }
+                switch (msg.action) {
+                    case WITHDRAW ->
+                            com.infinitestats.bag.ItemBagActions.withdraw(player, msg.template, msg.amount);
+                    case REQUEST_NETWORK -> com.infinitestats.bag.ItemBagActions.syncNetwork(
+                            player, msg.query, msg.sortMode);
+                    case WITHDRAW_NETWORK ->
+                            com.infinitestats.bag.ItemBagActions.withdrawNetwork(
+                                    player, msg.template, msg.amount);
+                    case DEPOSIT_ALL -> {
+                        int moved = com.infinitestats.bag.ItemBagActions.depositAll(player);
+                        player.displayClientMessage(moved > 0
+                                ? Component.translatable("message.infinitestats.bag.deposited", moved)
+                                : Component.translatable("message.infinitestats.bag.nothing_to_deposit"),
+                                true);
+                    }
+                    case DEPOSIT_NETWORK -> {
+                        long moved = com.infinitestats.bag.ItemBagActions.depositToNetwork(player);
+                        if (moved == com.infinitestats.bag.ItemBagActions.NO_EXTERNAL_NETWORK) {
+                            player.displayClientMessage(Component.translatable(
+                                    "message.infinitestats.bag.no_external_network"), true);
+                        } else {
+                            player.displayClientMessage(moved > 0
+                                    ? Component.translatable("message.infinitestats.bag.stored_to_network", moved)
+                                    : Component.translatable("message.infinitestats.bag.nothing_to_store"), true);
+                        }
+                    }
+                    default -> com.infinitestats.bag.ItemBagActions.sync(player);
+                }
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
+
+    /**
+     * 客户端 → 服务器：请求打开「无尽背包」的容器菜单。
+     * <p>
+     * 界面本身是自绘的，但下方 36 格物品栏需要真正的 {@code Slot} 才有原版手感
+     * （拾取、分堆、Shift 整组、数字键、Q 丢弃、拖动分配全由原版菜单执行）。
+     * 打开数据是一个字节：关闭后回到哪个界面（0 无 / 1 背包 / 2 属性 / 3 随身工具）。
+     */
+    public static final class OpenBagPacket {
+        private final byte parentKind;
+
+        public OpenBagPacket(byte parentKind) {
+            this.parentKind = parentKind;
+        }
+
+        public static void encode(OpenBagPacket msg, FriendlyByteBuf buf) {
+            buf.writeByte(msg.parentKind);
+        }
+
+        public static OpenBagPacket decode(FriendlyByteBuf buf) {
+            return new OpenBagPacket(buf.readByte());
+        }
+
+        public static void handle(OpenBagPacket msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                ServerPlayer player = ctx.get().getSender();
+                if (player == null) return;
+                if (!com.infinitestats.bag.ItemBagActions.unlocked(player)) {
+                    player.displayClientMessage(
+                            Component.translatable("message.infinitestats.bag.locked"), true);
+                    return;
+                }
+                player.openMenu(new SimpleMenuProvider(
+                                (id, inv, p) -> new com.infinitestats.menu.ItemBagMenu(
+                                        id, inv, msg.parentKind),
+                                Component.translatable("screen.infinitestats.bag.title")),
+                        buf -> buf.writeByte(msg.parentKind));
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
+
+    /**
+     * 客户端 → 服务器：把<b>当前打开的那个容器</b>里的东西一键收进无尽背包。
+     * <p>
+     * 只搬容器自己的槽位，玩家背包不动；合成结果槽也跳过（直接拿会绕过材料消耗）。
+     */
+    public static final class DepositContainerPacket {
+
+        public DepositContainerPacket() {
+        }
+
+        public static void encode(DepositContainerPacket msg, FriendlyByteBuf buf) {
+        }
+
+        public static DepositContainerPacket decode(FriendlyByteBuf buf) {
+            return new DepositContainerPacket();
+        }
+
+        public static void handle(DepositContainerPacket msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                ServerPlayer player = ctx.get().getSender();
+                if (player == null) return;
+                if (!com.infinitestats.bag.ItemBagActions.unlocked(player)) {
+                    player.displayClientMessage(
+                            Component.translatable("message.infinitestats.bag.locked"), true);
+                    return;
+                }
+                int moved = com.infinitestats.bag.ItemBagActions.depositOpenContainer(player);
+                player.displayClientMessage(moved > 0
+                        ? Component.translatable("message.infinitestats.bag.stored_container", moved)
+                        : Component.translatable("message.infinitestats.bag.nothing_to_deposit"), true);
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
+
+    /**
+     * 客户端 → 服务器：滑动取出。
+     * <p>
+     * 在无尽背包网格上按住左键滑过一批物品，松手时一次性发过来；服务端每件取一组
+     * （按物品自身的堆叠上限），最后只同步一次背包 —— 滑 20 格发 20 个包会把两端都拖死。
+     */
+    public static final class SwipeWithdrawPacket {
+
+        /** 一次最多带多少种物品：滑一整屏也就 70 格，再多就是异常数据了。 */
+        private static final int MAX = 128;
+
+        private final List<ItemStack> templates;
+        private final boolean network;
+
+        public SwipeWithdrawPacket(List<ItemStack> templates, boolean network) {
+            this.templates = templates;
+            this.network = network;
+        }
+
+        public static void encode(SwipeWithdrawPacket msg, FriendlyByteBuf buf) {
+            buf.writeBoolean(msg.network);
+            int n = Math.min(msg.templates.size(), MAX);
+            buf.writeVarInt(n);
+            for (int i = 0; i < n; i++) {
+                ItemStack stack = msg.templates.get(i);
+                ItemStack.OPTIONAL_STREAM_CODEC.encode((RegistryFriendlyByteBuf) buf,
+                        stack.isEmpty() ? ItemStack.EMPTY : stack.copyWithCount(1));
+                buf.writeVarInt(stack.getCount());
+            }
+        }
+
+        public static SwipeWithdrawPacket decode(FriendlyByteBuf buf) {
+            boolean network = buf.readBoolean();
+            int n = Math.min(buf.readVarInt(), MAX);
+            List<ItemStack> list = new ArrayList<>(n);
+            for (int i = 0; i < n; i++) {
+                ItemStack stack = ItemStack.OPTIONAL_STREAM_CODEC.decode((RegistryFriendlyByteBuf) buf);
+                list.add(stack.copyWithCount(buf.readVarInt()));
+            }
+            return new SwipeWithdrawPacket(list, network);
+        }
+
+        public static void handle(SwipeWithdrawPacket msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                ServerPlayer player = ctx.get().getSender();
+                if (player == null) return;
+                if (!com.infinitestats.bag.ItemBagActions.unlocked(player)) {
+                    player.displayClientMessage(
+                            Component.translatable("message.infinitestats.bag.locked"), true);
+                    return;
+                }
+                com.infinitestats.bag.ItemBagActions.withdrawSwipe(player, msg.templates, msg.network);
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
+
+    /**
+     * 客户端 → 服务器：滑动存入。
+     * <p>
+     * 在下方物品栏上按住左键滑过一批槽位，松手时把槽位下标一次发过来；
+     * 服务端只认「容器 == 玩家背包」的槽位，逐格整组收进无尽背包。
+     */
+    public static final class SwipeDepositPacket {
+
+        private static final int MAX = 64;
+
+        private final int[] slots;
+
+        public SwipeDepositPacket(int[] slots) {
+            this.slots = slots;
+        }
+
+        public static void encode(SwipeDepositPacket msg, FriendlyByteBuf buf) {
+            int n = Math.min(msg.slots.length, MAX);
+            buf.writeVarInt(n);
+            for (int i = 0; i < n; i++) {
+                buf.writeVarInt(msg.slots[i]);
+            }
+        }
+
+        public static SwipeDepositPacket decode(FriendlyByteBuf buf) {
+            int n = Math.min(buf.readVarInt(), MAX);
+            int[] slots = new int[n];
+            for (int i = 0; i < n; i++) {
+                slots[i] = buf.readVarInt();
+            }
+            return new SwipeDepositPacket(slots);
+        }
+
+        public static void handle(SwipeDepositPacket msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                ServerPlayer player = ctx.get().getSender();
+                if (player == null) return;
+                if (!com.infinitestats.bag.ItemBagActions.unlocked(player)) {
+                    player.displayClientMessage(
+                            Component.translatable("message.infinitestats.bag.locked"), true);
+                    return;
+                }
+                com.infinitestats.bag.ItemBagActions.depositMenuSlots(player, msg.slots);
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
+
+    /**
+     * 服务器 → 客户端：背包内容，按批发送。
+     * <p>
+     * 条目可能上千，单包会撞上包大小上限，因此 {@code first}/{@code last}
+     * 标出一次全量同步的边界，客户端在 {@code first} 时先清空。
+     */
+    public static final class SyncItemBagPacket {
+        private final byte source;
+        private final List<ItemStack> items;
+        private final boolean first;
+        private final boolean last;
+        /** 该类数据的真实种类数（网络标签页可能只发了前 N 种，界面据此提示「仅显示前 N 种」）。 */
+        private final int totalKinds;
+
+        public SyncItemBagPacket(byte source, List<ItemStack> items,
+                                 boolean first, boolean last, int totalKinds) {
+            this.source = source;
+            this.items = items == null ? List.of() : items;
+            this.first = first;
+            this.last = last;
+            this.totalKinds = totalKinds;
+        }
+
+        public static void encode(SyncItemBagPacket msg, FriendlyByteBuf buf) {
+            buf.writeByte(msg.source);
+            buf.writeVarInt(msg.items.size());
+            for (ItemStack stack : msg.items) {
+                if (stack == null || stack.isEmpty()) {
+                    // 占位，保证每个条目都有「原型 + 数量」两段，解码时不会错位
+                    ItemStack.OPTIONAL_STREAM_CODEC.encode((RegistryFriendlyByteBuf) buf, ItemStack.EMPTY);
+                    buf.writeVarInt(0);
+                    continue;
+                }
+                // 关键：原型只带物品 + 组件（数量恒为 1），数量单独用 varint 发，
+                // 否则超过堆叠上限的数量会被编解码器按原文丢失。
+                ItemStack proto = stack.copy();
+                int count = proto.getCount();
+                proto.setCount(1);
+                ItemStack.OPTIONAL_STREAM_CODEC.encode((RegistryFriendlyByteBuf) buf, proto);
+                buf.writeVarInt(Math.max(1, count));
+            }
+            buf.writeBoolean(msg.first);
+            buf.writeBoolean(msg.last);
+            buf.writeVarInt(msg.totalKinds);
+        }
+
+        public static SyncItemBagPacket decode(FriendlyByteBuf buf) {
+            byte source = buf.readByte();
+            int count = buf.readVarInt();
+            List<ItemStack> items = new java.util.ArrayList<>(count);
+            for (int i = 0; i < count; i++) {
+                ItemStack stack = ItemStack.OPTIONAL_STREAM_CODEC.decode((RegistryFriendlyByteBuf) buf);
+                int amount = buf.readVarInt();
+                if (stack.isEmpty() || amount <= 0) continue;
+                stack.setCount(amount);
+                items.add(stack);
+            }
+            return new SyncItemBagPacket(source, items,
+                    buf.readBoolean(), buf.readBoolean(), buf.readVarInt());
+        }
+
+        public static void handle(SyncItemBagPacket msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> com.infinitestats.client.ClientItemBag.apply(
+                    msg.source, msg.items, msg.first, msg.last, msg.totalKinds));
+            ctx.get().setPacketHandled(true);
+        }
+    }
 }

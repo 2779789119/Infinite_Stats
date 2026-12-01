@@ -7,6 +7,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -17,11 +20,12 @@ import java.util.UUID;
  *
  * 所有 ProjectE 调用均通过反射完成；ProjectE 未加载或反射失败时安全降级（什么都不做）。
  *
- * 依赖的 ProjectE API（1.20.1）：
- *   - moze_intel.projecte.api.ProjectEAPI.getTransmutationProxy() -> ITransmutationProxy
+ * 依赖的 ProjectE API（按版本自动选择）：
+ *   - 1.21.1：ITransmutationProxy.INSTANCE（ServiceLoader 注入）
+ *   - 1.20.1：ProjectEAPI.getTransmutationProxy()
  *   - ITransmutationProxy.getKnowledgeProviderFor(UUID) -> IKnowledgeProvider
  *   - IKnowledgeProvider.addKnowledge(ItemStack) : boolean
- *   - IKnowledgeProvider.sync(Player) : void
+ *   - IKnowledgeProvider.sync(ServerPlayer / Player) : void
  */
 public final class ProjectEBridge {
 
@@ -49,15 +53,12 @@ public final class ProjectEBridge {
         peLoaded = ModList.get().isLoaded(PE_MODID);
         if (!peLoaded) return false;
         try {
-            Class<?> apiClass = Class.forName("moze_intel.projecte.api.ProjectEAPI");
-            Method getTransProxy = apiClass.getMethod("getTransmutationProxy");
-            transProxyInstance = getTransProxy.invoke(null);
-            if (transProxyInstance == null) {
+            Class<?> proxyInterface = resolveProxyInterface();
+            if (proxyInterface == null) {
                 peLoaded = false;
                 return false;
             }
-            Class<?> transProxyClz = transProxyInstance.getClass();
-            getKnowledgeProviderFor = transProxyClz.getMethod("getKnowledgeProviderFor", UUID.class);
+            getKnowledgeProviderFor = proxyInterface.getMethod("getKnowledgeProviderFor", UUID.class);
             Class<?> kpClz = getKnowledgeProviderFor.getReturnType();
             addKnowledge = kpClz.getMethod("addKnowledge", ItemStack.class);
             sync = findSync(kpClz);
@@ -70,8 +71,32 @@ public final class ProjectEBridge {
         }
     }
 
+    /**
+     * 取得转生代理接口类，并同时把代理实例缓存到 {@link #transProxyInstance}。
+     * <p>
+     * 1.21.1 的 ProjectE 删除了 {@code ProjectEAPI.getTransmutationProxy()}，
+     * 改为由 ServiceLoader 注入的 {@code ITransmutationProxy.INSTANCE}；
+     * 1.20.1 及更早版本仍走 {@code ProjectEAPI.getTransmutationProxy()}。
+     */
+    private static Class<?> resolveProxyInterface() throws Exception {
+        try {
+            Class<?> proxyApi = Class.forName("moze_intel.projecte.api.proxy.ITransmutationProxy");
+            Object instance = proxyApi.getField("INSTANCE").get(null);
+            if (instance != null) {
+                transProxyInstance = instance;
+                return proxyApi;
+            }
+        } catch (Throwable ignored) {
+            // 旧版本没有该接口，继续尝试 ProjectEAPI
+        }
+        Class<?> apiClass = Class.forName("moze_intel.projecte.api.ProjectEAPI");
+        Method getTransProxy = apiClass.getMethod("getTransmutationProxy");
+        transProxyInstance = getTransProxy.invoke(null);
+        return transProxyInstance == null ? null : getTransProxy.getReturnType();
+    }
+
     private static Method findSync(Class<?> kpClz) {
-        // 1.20.1：sync(Player)；为兼容不同版本做兜底遍历查找
+        // 1.20.1：sync(Player)；1.21.1：sync(ServerPlayer)。按 Player 可赋值性兜底查找
         for (Method m : kpClz.getMethods()) {
             if (!"sync".equals(m.getName())) continue;
             Class<?>[] params = m.getParameterTypes();
@@ -94,16 +119,49 @@ public final class ProjectEBridge {
             Object provider = getKnowledgeProviderFor.invoke(transProxyInstance, player.getUUID());
             if (provider == null) return false;
             boolean added = (Boolean) addKnowledge.invoke(provider, stack.copy());
-            if (added && sync != null) {
-                try {
-                    sync.invoke(provider, player);
-                } catch (Throwable ignored) {
-                    // 同步失败不影响本地知识写入
-                }
-            }
+            if (added) syncProvider(provider, player);
             return added;
         } catch (Throwable t) {
             return false;
+        }
+    }
+
+    /**
+     * 批量学习：整批只向该玩家同步一次知识包，避免一次扫描学到多件新物品时
+     * 连续发送多个全量同步包。
+     * <p>
+     * 返回真正新增的物品（与入参相同的对象引用），调用方据此更新自己的已学缓存。
+     */
+    public static List<ItemStack> learnBatch(Player player, List<ItemStack> stacks) {
+        if (player == null || stacks == null || stacks.isEmpty()) return Collections.emptyList();
+        if (player.level().isClientSide || !ensureInit()) return Collections.emptyList();
+        List<ItemStack> added = Collections.emptyList();
+        try {
+            Object provider = getKnowledgeProviderFor.invoke(transProxyInstance, player.getUUID());
+            if (provider == null) return added;
+            for (ItemStack stack : stacks) {
+                if (stack == null || stack.isEmpty()) continue;
+                if ((Boolean) addKnowledge.invoke(provider, stack.copy())) {
+                    if (added.isEmpty()) added = new ArrayList<>(stacks.size());
+                    added.add(stack);
+                }
+            }
+            if (!added.isEmpty()) syncProvider(provider, player);
+        } catch (Throwable ignored) {
+            // 单件失败不影响同批其它物品；调用方会对未成功的物品下次重试
+        }
+        return added;
+    }
+
+    /** 同步一次知识库；1.21.1 为 sync(ServerPlayer)，旧版为 sync(Player)。 */
+    private static void syncProvider(Object provider, Player player) {
+        if (sync == null) return;
+        Class<?>[] params = sync.getParameterTypes();
+        if (params.length == 1 && !params[0].isInstance(player)) return;
+        try {
+            sync.invoke(provider, player);
+        } catch (Throwable ignored) {
+            // 同步失败不影响本地知识写入
         }
     }
 }

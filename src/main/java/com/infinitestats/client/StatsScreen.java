@@ -807,7 +807,15 @@ public class StatsScreen extends PanelScreen {
         int navY = GUI_HEIGHT - FOOTER_H + 4;
         int gap = 2;
 
-        record Nav(String id, Component label, Runnable action) {}
+        /**
+         * 页脚入口。{@code requiresStat} 非空时，该开关属性没解锁就不显示这个入口
+         * （例如「无尽背包」未解锁时不该出现在导航里）。
+         */
+        record Nav(String id, Component label, Runnable action, String requiresStat) {
+            Nav(String id, Component label, Runnable action) {
+                this(id, label, action, null);
+            }
+        }
 
         java.util.List<Nav> all = java.util.List.of(
                 new Nav("waypoint", Component.translatable("gui.infinitestats.nav.waypoint"),
@@ -824,6 +832,10 @@ public class StatsScreen extends PanelScreen {
                         () -> { if (minecraft != null) minecraft.setScreen(new HudEditScreen()); }),
                 new Nav("portable_tools", Component.translatable("gui.infinitestats.nav.portable"),
                         () -> { if (minecraft != null) minecraft.setScreen(new PortableToolsScreen()); }),
+                new Nav("bag", Component.translatable("gui.infinitestats.nav.bag"),
+                        () -> { if (minecraft != null) ItemBagScreen.requestOpen(
+                                com.infinitestats.menu.ItemBagMenu.PARENT_STATS); },
+                        "item_bag"),
                 new Nav("weather", Component.translatable("gui.infinitestats.nav.weather"),
                         () -> { if (minecraft != null) minecraft.setScreen(new WeatherScreen()); }),
                 new Nav("chunk_loader", Component.translatable("gui.infinitestats.nav.chunk_loader"),
@@ -836,7 +848,9 @@ public class StatsScreen extends PanelScreen {
 
         java.util.List<Nav> navs = new java.util.ArrayList<>();
         for (Nav nav : all) {
-            if (!com.infinitestats.Config.isPanelHidden(nav.id())) navs.add(nav);
+            if (com.infinitestats.Config.isPanelHidden(nav.id())) continue;
+            if (nav.requiresStat() != null && !isStatActive(nav.requiresStat())) continue;
+            navs.add(nav);
         }
         if (navs.isEmpty()) return;
 
@@ -850,6 +864,13 @@ public class StatsScreen extends PanelScreen {
                     b -> { playClickSound(); nav.action().run(); });
             addRenderableWidget(btn);
         }
+    }
+
+    /** 该开关属性当前是否已解锁（客户端只看本地同步过来的属性数据）。 */
+    private boolean isStatActive(String statId) {
+        if (minecraft == null || minecraft.player == null) return false;
+        var stats = com.infinitestats.stats.PlayerStatsProvider.of(minecraft.player).orElse(null);
+        return stats != null && stats.isToggleActive(statId);
     }
 
     /** 打开矿透设置：未解锁时给一条提示，避免玩家以为按钮坏了。 */

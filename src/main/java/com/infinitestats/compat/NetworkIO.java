@@ -7,15 +7,17 @@ import com.infinitestats.Config;
 import com.infinitestats.stats.PlayerStatsProvider;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 统一网络存储外观：自动在 Refined Storage、Beyond Dimensions、Applied Energistics 2、
  * Sophisticated Backpacks 与 Tom's Storage 之间选择当前玩家可用的存储。
  *
  * 选择顺序由配置文件 {@code NetworkPriority.networkPriority} 决定（列表中靠前的优先），
- * 默认值：RS → AE2 → TOMS → BACKPACK → BD。把 BD 放在最后作为兜底，使其在手持其他
+ * 默认值：BAG → RS → AE2 → TOMS → BACKPACK → BD。把 BD 放在最后作为兜底，使其在手持其他
  * 无线终端时不再抢占；若想恢复旧行为（BD 始终优先），把列表改为
  * {@code [RS, BD, AE2, BACKPACK, TOMS]} 即可。
  *
@@ -61,10 +63,19 @@ public final class NetworkIO {
     public static List<NetworkHandle> getNetworks(Player player, List<? extends String> order) {
         List<NetworkHandle> result = new ArrayList<>();
         if (order == null) order = Config.NETWORK_PRIORITY.get();
-        if (order == null) order = List.of("RS", "AE2", "TOMS", "BACKPACK", "BD");
+        if (order == null) order = List.of("BAG", "RS", "AE2", "TOMS", "BACKPACK", "BD");
+        boolean bagListed = false;
         for (String raw : order) {
+            if (raw == null) continue;
+            if ("BAG".equalsIgnoreCase(raw.trim())) bagListed = true;
             NetworkHandle h = tryBridge(raw, player);
             if (h != null) result.add(h);
+        }
+        // 老存档的配置文件里没有 BAG（配置系统不会改已有文件的值）：仍然让已解锁的背包
+        // 作为兜底参与取料 / 存料，否则升级后「随身工具直接读背包」在旧配置下静默不生效
+        if (!bagListed) {
+            NetworkHandle bag = tryBridge("BAG", player);
+            if (bag != null) result.add(bag);
         }
         return result;
     }
@@ -91,6 +102,15 @@ public final class NetworkIO {
             case "TOMS": {
                 List<?> ts = TomsStorageNetworkBridge.getHandlers(player);
                 return (ts != null && !ts.isEmpty()) ? new NetworkHandle(4, ts) : null;
+            }
+            case "BAG": {
+                // 本模组自带的无尽背包：属性解锁后才可用（未解锁时不作为一个存储节点出现，
+                // 否则随身工具会以为有地方可取料，实际一个物品都取不到；自动入库还会
+                // 把东西塞进一个玩家打不开的背包里）。
+                boolean unlocked = player.getData(PlayerStatsProvider.PLAYER_STATS)
+                        .isToggleActive("item_bag");
+                if (!unlocked) return null;
+                return new NetworkHandle(5, com.infinitestats.bag.ItemBagProvider.get(player));
             }
             default:
                 return null;
@@ -149,7 +169,9 @@ public final class NetworkIO {
             case 0: return RSNetworkBridge.extract(h.net, template, count);
             case 1: return BDNetworkBridge.extract(h.net, template, count);
             case 2: return AE2NetworkBridge.extract(h.net, template, count);
-            case 3: return BackpackNetworkBridge.extract(h.net, template, count);
+            case 3:
+            case 4: return BackpackNetworkBridge.extract(h.net, template, count); // 背包 / Tom's Storage 均为 IItemHandler 列表
+            case 5: return com.infinitestats.compat.ItemBagBridge.extract(h.net, template, count);
             default: return BackpackNetworkBridge.extract(h.net, template, count);
         }
     }
@@ -159,7 +181,9 @@ public final class NetworkIO {
             case 0: return RSNetworkBridge.insert(h.net, stack);
             case 1: return BDNetworkBridge.insert(h.net, stack);
             case 2: return AE2NetworkBridge.insert(h.net, stack);
-            case 3: return BackpackNetworkBridge.insert(h.net, stack);
+            case 3:
+            case 4: return BackpackNetworkBridge.insert(h.net, stack); // 同上
+            case 5: return com.infinitestats.compat.ItemBagBridge.insert(h.net, stack);
             default: return BackpackNetworkBridge.insert(h.net, stack);
         }
     }
@@ -169,31 +193,48 @@ public final class NetworkIO {
             case 0: return RSNetworkBridge.listItems(h.net);
             case 1: return BDNetworkBridge.listItems(h.net);
             case 2: return AE2NetworkBridge.listItems(h.net);
-            case 3: return BackpackNetworkBridge.listItems(h.net);
+            case 3:
+            case 4: return BackpackNetworkBridge.listItems(h.net); // 同上
+            case 5: return com.infinitestats.compat.ItemBagBridge.listItems(h.net);
             default: return BackpackNetworkBridge.listItems(h.net);
         }
     }
 
-    /** 合并相同物品（同物品同 NBT）的堆，避免多个网络下列表出现重复条目。 */
+    /**
+     * 合并相同物品（同物品同组件）的堆，避免多个网络下列表出现重复条目。
+     * <p>
+     * 用「物品 + 组件哈希」分桶再做精确比较：网络里有几千种物品时，
+     * 逐个线性比对是平方复杂度，每秒刷新一次会明显卡顿。
+     */
     private static List<ItemStack> mergeStacks(List<ItemStack> src) {
+        Map<Integer, List<ItemStack>> buckets = new HashMap<>();
         List<ItemStack> merged = new ArrayList<>();
         for (ItemStack s : src) {
             if (s.isEmpty()) continue;
-            boolean added = false;
-            for (ItemStack m : merged) {
+            int key = ItemStack.hashItemAndComponents(s);
+            List<ItemStack> bucket = buckets.computeIfAbsent(key, k -> new ArrayList<>(1));
+            ItemStack hit = null;
+            for (ItemStack m : bucket) {
                 if (ItemStack.isSameItemSameComponents(m, s)) {
-                    m.grow(s.getCount());
-                    added = true;
+                    hit = m;
                     break;
                 }
             }
-            if (!added) merged.add(s.copy());
+            if (hit == null) {
+                ItemStack copy = s.copy();
+                bucket.add(copy);
+                merged.add(copy);
+            } else {
+                long total = (long) hit.getCount() + s.getCount();
+                hit.setCount((int) Math.min(total, Integer.MAX_VALUE));
+            }
         }
         return merged;
     }
 
     public static String noNetworkMessage() {
-        return "§c未检测到 RS 无线终端、refinedstorageaddons 无线合成网格、Beyond Dimensions 维度网络、AE2 无线终端、Sophisticated Backpacks 背包，或附近/绑定的 Tom's Storage 存储终端";
+        return "§c未检测到 RS 无线终端、refinedstorageaddons 无线合成网格、Beyond Dimensions 维度网络、AE2 无线终端、"
+                + "Sophisticated Backpacks 背包、附近/绑定的 Tom's Storage 网络，或已解锁的『无尽背包』";
     }
 
     /**
@@ -239,7 +280,8 @@ public final class NetworkIO {
         if (TomsStorageNetworkBridge.isTSLoaded()) {
             List<?> ts = TomsStorageNetworkBridge.getHandlers(player);
             if (ts == null || ts.isEmpty()) {
-                sb.append("§e• 未检测到 Tom's Storage 终端：请手持已绑定的高级无线终端，或站在存储终端附近\n");
+                sb.append("§e• 未检测到 Tom's Storage 网络：请携带已绑定的高级无线终端（放背包 / 饰品栏也可），"
+                        + "或站在库存连接器 / 存储终端附近\n");
             }
         }
         return sb.toString();

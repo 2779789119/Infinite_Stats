@@ -267,6 +267,11 @@ public final class Config {
     /** 每个维度最多可同时强加载的区块数量。 */
     public static ModConfigSpec.IntValue CHUNK_LOADER_MAX_FORCED_CHUNKS;
 
+    // ========== 私人维度 ==========
+
+    /** 「传送到私人维度」使用的地形：{@code mainland}（平坦大陆）或 {@code island}（小空岛）。 */
+    public static ModConfigSpec.ConfigValue<String> PRIVATE_DIMENSION_MODE;
+
     // ========== 自动入库设置 ==========
 
     /** 自动入库的扫描间隔（tick），值越小越及时、但存储网络调用开销越高。 */
@@ -277,6 +282,17 @@ public final class Config {
 
     /** 自动入库黑名单（物品 ID，前缀 {@code #} 表示物品标签）。 */
     public static ModConfigSpec.ConfigValue<List<? extends String>> AUTO_DEPOSIT_BLACKLIST;
+
+    // ========== 无尽背包设置 ==========
+
+    /** true = 捡到的物品直接进「无尽背包」，不占原版 36 格。 */
+    public static ModConfigSpec.BooleanValue ITEM_BAG_AUTO_PICKUP;
+
+    /** true = 「全部存入」时保留快捷栏（0-8 号槽）。 */
+    public static ModConfigSpec.BooleanValue ITEM_BAG_DEPOSIT_KEEP_HOTBAR;
+
+    /** 拾取黑名单（物品 ID，前缀 {@code #} 表示物品标签）。 */
+    public static ModConfigSpec.ConfigValue<List<? extends String>> ITEM_BAG_PICKUP_BLACKLIST;
 
     /**
      * 「生物面板」是否允许**从面板上直接改生物** —— 包括开关（AI / 静音 / 无敌 / 无重力等）
@@ -625,11 +641,12 @@ public final class Config {
         builder.push("NetworkPriority");
         NETWORK_PRIORITY = builder
                 .comment("自动选择存储网络的优先级（靠前的优先）。",
-                         "可选值：RS（Refined Storage）、BD（Beyond Dimensions）、AE2（Applied Energistics 2）、BACKPACK（Sophisticated Backpacks）、TOMS（Tom's Storage）。",
+                         "可选值：BAG（本模组『无尽背包』）、RS（Refined Storage）、BD（Beyond Dimensions）、AE2（Applied Energistics 2）、BACKPACK（Sophisticated Backpacks）、TOMS（Tom's Storage）。",
                          "列表中未出现的桥接不会被自动选中；未知项会被忽略。",
                          "修改此列表后重启游戏生效。",
-                         "默认顺序把 BD 放在最后作为兜底，使其在手持其他无线终端时不再抢占。")
-                .define("networkPriority", List.of("RS", "AE2", "TOMS", "BACKPACK", "BD"));
+                         "默认把 BAG 放在最前：随身工作台 / 熔炉 / 铁砧优先从背包取料，取不到再回落到其它存储；",
+                         "把 BD 放在最后作为兜底，使其在手持其他无线终端时不再抢占。")
+                .define("networkPriority", List.of("BAG", "RS", "AE2", "TOMS", "BACKPACK", "BD"));
         builder.pop();
 
         // 随身工作台倍率设置
@@ -657,6 +674,17 @@ public final class Config {
                 .defineInRange("maxForcedChunks", 16, 1, 256);
         builder.pop();
 
+        // 私人维度设置（传送点面板右上角「传送到私人维度」用）
+        builder.push("PrivateDimension");
+        PRIVATE_DIMENSION_MODE = builder
+                .comment("「传送到私人维度」使用的地形。",
+                        "mainland = 平坦大陆（默认）：无限平坦草地，每位玩家分配到互不相邻的一块区域。",
+                        "island   = 小空岛：虚空中的一座小浮岛，掉下虚空会自动送回岛上。",
+                        "只影响之后生成的区域，已生成的地形不会改变；改完下一次传送即生效。")
+                .define("mode", "mainland", o -> o instanceof String s
+                        && (s.equalsIgnoreCase("mainland") || s.equalsIgnoreCase("island")));
+        builder.pop();
+
         // 自动入库设置
         builder.push("AutoDeposit");
         AUTO_DEPOSIT_INTERVAL = builder
@@ -673,6 +701,25 @@ public final class Config {
                          "列表中的物品永远不会被自动存入存储网络；以 # 开头表示物品标签（如 #minecraft:logs）。",
                          "注：存储终端（RS / AE2 / 汤姆存储的无线终端等）与背包会被自动保护，无需在此重复配置。")
                 .defineList("autoDepositBlacklist", List.<String>of(), o -> o instanceof String);
+        builder.pop();
+
+        // 无尽背包设置
+        builder.push("ItemBag");
+        ITEM_BAG_AUTO_PICKUP = builder
+                .comment("是否让捡到的物品直接进入「无尽背包」（属性 item_bag 解锁后生效）。",
+                         "true（默认）= 玩家走过去碰到的掉落物、磁铁吸过来的掉落物都直接收进背包，不占原版 36 格；",
+                         "false = 掉落物仍按原版进物品栏，想收进背包请打开界面点「全部存入」。",
+                         "合成产物、/give、容器移动这类不经过拾取事件的获得方式永远按原版走。")
+                .define("itemBagAutoPickup", true);
+        ITEM_BAG_DEPOSIT_KEEP_HOTBAR = builder
+                .comment("「全部存入」时是否保留快捷栏（0-8 号槽）。",
+                         "true（默认）= 只收主背包 27 格，随身工具 / 武器不会被吸走；",
+                         "false = 连快捷栏一起收（当前手持的那一格无论如何都会保留）。")
+                .define("itemBagDepositKeepHotbar", true);
+        ITEM_BAG_PICKUP_BLACKLIST = builder
+                .comment("拾取黑名单：这些物品即使解锁了背包也仍然按原版进物品栏。",
+                         "物品 ID 用 minecraft:diamond 这种写法；以 # 开头表示物品标签，如 #minecraft:coals。")
+                .defineList("itemBagPickupBlacklist", List.<String>of(), o -> o instanceof String);
         builder.pop();
 
         // 生物面板设置

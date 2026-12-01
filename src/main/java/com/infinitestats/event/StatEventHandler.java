@@ -1735,6 +1735,8 @@ public final class StatEventHandler {
         AutoFish.forget(event.getEntity().getUUID());
         // 自动入库的「背包已变更」标记与节流时间戳
         com.infinitestats.compat.AutoDeposit.forget(event.getEntity());
+        // 无尽背包的网络缓存 / 观察时间
+        com.infinitestats.bag.ItemBagActions.forget(event.getEntity());
     }
 
     // ========== 玩家重生 ==========
@@ -1768,6 +1770,9 @@ public final class StatEventHandler {
                 newStats.inheritProtection(oldStats, event.isWasDeath());
             });
         });
+
+        // 无尽背包：死亡重生 / 换维度时把物品账搬到新实体（附件本身也开了 copyOnDeath，这里是兜底）
+        com.infinitestats.bag.ItemBagProvider.copy(event.getOriginal(), event.getEntity());
 
         // 死亡不掉落：把死亡时暂存的背包与饰品还给重生后的新实体
         if (event.isWasDeath()) {

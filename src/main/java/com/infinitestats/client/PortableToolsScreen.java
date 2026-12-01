@@ -47,9 +47,10 @@ public class PortableToolsScreen extends PanelScreen {
     private record Station(String statId, ItemStack icon, OpenKind kind) {}
 
     /** 打开方式：原版菜单自建包（工作台 / 熔炉 / 铁砧）或统一随身站点包。 */
-    private enum OpenKind { CRAFTING, FURNACE, ANVIL, STATION }
+    private enum OpenKind { CRAFTING, FURNACE, ANVIL, STATION, BAG }
 
     private static final List<Station> STATIONS = List.of(
+            new Station("item_bag", new ItemStack(Items.BUNDLE), OpenKind.BAG),
             new Station("portable_crafting", new ItemStack(Items.CRAFTING_TABLE), OpenKind.CRAFTING),
             new Station("portable_furnace", new ItemStack(Items.FURNACE), OpenKind.FURNACE),
             new Station("portable_anvil", new ItemStack(Items.ANVIL), OpenKind.ANVIL),
@@ -222,6 +223,7 @@ public class PortableToolsScreen extends PanelScreen {
             case ANVIL -> NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.AnvilOpenPacket());
             case STATION -> NetworkHandler.CHANNEL.sendToServer(
                     new PortableStationOpenPacket(station.statId()));
+            case BAG -> ItemBagScreen.requestOpen(com.infinitestats.menu.ItemBagMenu.PARENT_TOOLS);
         }
     }
 

@@ -51,6 +51,9 @@ public final class InfiniteStats {
         HandlerRegistry.initialize();
 
         // 注册附加数据（Data Attachment）
+        // 先触发 ItemBagProvider 的静态初始化：它把自己的 item_bag 登记到同一个
+        // DeferredRegister 上，晚于 register(...) 才加载就会漏注册、进游戏时报未知附件类型
+        java.util.Objects.requireNonNull(com.infinitestats.bag.ItemBagProvider.ITEM_BAG);
         PlayerStatsProvider.ATTACHMENT_TYPES.register(modEventBus);
 
         // 注册自建菜单类型（随身工作台 / 熔炉 / 附魔台）

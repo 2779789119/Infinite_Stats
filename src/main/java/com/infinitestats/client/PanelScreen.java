@@ -477,6 +477,9 @@ public abstract class PanelScreen extends Screen {
         // 「效果过滤」用右键切「重生继承」），未被消费才进入拖动面板（位置持久化）
         if (button == 1 && insidePanel(mx, my)) {
             if (onPanelRightClick(mx, my)) return true;
+            if (!allowPanelDrag()) {
+                return onPanelClick(mx, my, button) || super.mouseClicked(mouseX, mouseY, button);
+            }
             draggingPanel = true;
             dragStartMouseX = (int) mouseX;
             dragStartMouseY = (int) mouseY;
@@ -590,6 +593,16 @@ public abstract class PanelScreen extends Screen {
 
     protected boolean onPanelRelease(int mouseX, int mouseY, int button) {
         return false;
+    }
+
+    /**
+     * 右键拖动面板是否可用；返回 {@code false} 时右键会退回普通点击流程
+     * （{@link #onPanelClick} 里能收到 {@code button == 1}）。
+     * <p>
+     * 想用右键做「分堆 / 拿起一半」这类操作、又不想给整个面板加遮罩的界面覆写这里即可。
+     */
+    protected boolean allowPanelDrag() {
+        return true;
     }
 
     protected boolean onPanelDrag(int mouseX, int mouseY, int button, int dragX, int dragY) {

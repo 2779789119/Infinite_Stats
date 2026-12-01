@@ -17,6 +17,9 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  * 这条判断是 {@code i >= 40 && !instabuild}，把 {@code instabuild} 读成 {@code true}
  * 只影响「是否显示过于昂贵」这一处，{@code i} 保持真实值 —— 界面上的消耗数字不会被改花。
  * 该方法里 {@code instabuild} 只出现这一次（已对着 1.21.1 的 {@code -sources.jar} 核对）。
+ * <p>
+ * 本分支的随身铁砧直接复用原版 {@code AnvilMenu}（{@code ContainerLevelAccess.NULL}），
+ * 客户端拿不到「这是不是随身铁砧」的标记，所以只能统一放开这条提示。
  */
 @Mixin(AnvilScreen.class)
 public abstract class AnvilScreenMixin {

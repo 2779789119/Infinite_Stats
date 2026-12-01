@@ -7,6 +7,7 @@ import com.infinitestats.compat.EnergyCompat;
 import com.infinitestats.compat.GoetyCompat;
 import com.infinitestats.compat.ManaCompat;
 import com.infinitestats.compat.SuperbWarfareCompat;
+import com.infinitestats.compat.TaczCompat;
 import com.infinitestats.compat.ThirstCompat;
 import com.infinitestats.stats.PlayerStats;
 import com.infinitestats.stats.StatCategory;
@@ -167,6 +168,12 @@ public class UtilityHandler implements StatEffectHandler {
         if (tickCount % 5 == 0) {
             try {
                 SuperbWarfareCompat.onTick(player, stats);
+            } catch (Throwable t) {
+                t.printStackTrace();
+            }
+            // TACZ（永恒枪械工坊：零）：手持枪械补弹 / 清热量，同上 5 tick 一次、未装时永久短路
+            try {
+                TaczCompat.onTick(player, stats);
             } catch (Throwable t) {
                 t.printStackTrace();
             }
@@ -484,6 +491,7 @@ public class UtilityHandler implements StatEffectHandler {
     private void applyAutoRepair(ServerPlayer player, PlayerStats stats) {
         if (!stats.isToggleActive("auto_repair")) return;
 
+        boolean changed = false;
         List<ItemStack> allItems = new ArrayList<>();
         allItems.addAll(player.getInventory().items);
         allItems.addAll(player.getInventory().armor);
@@ -492,13 +500,25 @@ public class UtilityHandler implements StatEffectHandler {
         for (ItemStack stack : allItems) {
             if (!stack.isEmpty() && stack.isDamaged()) {
                 stack.setDamageValue(0);
+                changed = true;
             }
         }
         // 饰品栏是 Curios 自己挂的容器，不在原版 Inventory 里
         if (CuriosBridge.isLoaded()) {
+            final boolean[] curioChanged = {false};
             CuriosBridge.forEachStack(player, stack -> {
-                if (stack.isDamaged()) stack.setDamageValue(0);
+                if (stack.isDamaged()) {
+                    stack.setDamageValue(0);
+                    curioChanged[0] = true;
+                }
             });
+            changed |= curioChanged[0];
+        }
+        // 改的是容器里的 ItemStack，必须主动同步，否则客户端耐久条停在旧值
+        if (changed) {
+            player.getInventory().setChanged();
+            player.inventoryMenu.broadcastChanges();
+            if (player.containerMenu != player.inventoryMenu) player.containerMenu.broadcastChanges();
         }
     }
 

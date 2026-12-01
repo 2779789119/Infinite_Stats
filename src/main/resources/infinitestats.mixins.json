@@ -20,11 +20,22 @@
     "SbwGunDataMixin",
     "SbwGunItemMixin",
     "SbwVehicleMixin",
-    "SbwVehicleEnergyStorageMixin"
+    "SbwVehicleEnergyStorageMixin",
+    "TaczGunScriptApiMixin",
+    "TaczGunItemMixin",
+    "ResultSlotMixin",
+    "TransientCraftingContainerMixin",
+    "LevelMixin",
+    "PlayerMixin",
+    "FireBlockMixin",
+    "FtbQuestsInventoryMixin",
+    "FtbQuestsItemTaskMixin",
+    "FtbTaskSequenceAccessor"
   ],
   "client": [
     "AnvilScreenMixin",
     "SbwClientEventHandlerMixin",
+    "TaczCameraRecoilMixin",
     "CombatKillPacketMixin",
     "GuiGraphicsTooltipMixin",
     "ScreenTopLayerMixin"

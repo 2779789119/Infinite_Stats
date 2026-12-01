@@ -57,15 +57,20 @@ public class PortableFurnaceScreen extends AbstractContainerScreen<PortableFurna
         button(text("ore_priority"), 184, 64, 106,
                 () -> NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.FurnaceOrePriorityOpenPacket()), text("ore_priority_tip"));
         speedDown = button(Component.literal("-"), 184, 108, 24,
-                () -> NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.FurnaceSpeedPacket(false)), text("refund_tip", menu.getSpeedCost()));
+                () -> NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.FurnaceSpeedPacket(false, speedStep())), text("refund_tip", menu.getSpeedCost()));
         speedUp = button(Component.literal("+"), 266, 108, 24,
-                () -> NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.FurnaceSpeedPacket(true)), text("cost_tip", menu.getSpeedCost()));
+                () -> NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.FurnaceSpeedPacket(true, speedStep())), text("cost_tip", menu.getSpeedCost()));
         button(text("network_ore"), 184, 154, 106,
                 () -> NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.FurnaceRSRefillOrePacket()), text("rs_ore_tip"));
         button(text("network_fuel"), 184, 175, 106,
                 () -> NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.FurnaceRSRefillFuelPacket()), text("rs_fuel_tip"));
         button(text("network_deposit"), 184, 196, 106,
                 () -> NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.FurnaceRSDepositPacket()), text("rs_deposit_tip"));
+    }
+
+    /** Shift 按住时一次调整 10 级速度，否则 1 级（与随身工作台一致）。 */
+    private static int speedStep() {
+        return hasShiftDown() ? 10 : 1;
     }
 
     @Override

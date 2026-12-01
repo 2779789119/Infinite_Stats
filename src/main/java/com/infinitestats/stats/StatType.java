@@ -843,24 +843,25 @@ public final class StatType {
             create("infinite_ammo").category(StatCategory.ATTACK)
                 .toggle()
                 .maxLevel(5)
-                .description("投入5点解锁：手持卓越前线（Superb Warfare）的枪械、或操作卓越前线的载具武器时"
-                        + "弹匣恒满 —— 射击不扣子弹、也永远不用换弹，载具机炮与干扰弹同样无限"
-                        + "（需要安装卓越前线，未安装时该属性无效果）")
+                .description("投入5点解锁：手持卓越前线（Superb Warfare）或永恒枪械工坊：零（TaCZ）的枪械、"
+                        + "或操作卓越前线的载具武器时弹匣恒满 —— 射击不扣子弹、也永远不用换弹，"
+                        + "载具机炮与干扰弹同样无限（需要安装对应模组，未安装时该属性无效果）")
                 .build(),
 
             create("no_heat").category(StatCategory.ATTACK)
                 .toggle()
                 .maxLevel(3)
-                .description("投入3点解锁：手持卓越前线的枪械、或操作卓越前线的载具武器时热量恒为 0，"
-                        + "既不会升温也不会过热锁死（需要安装卓越前线，未安装时该属性无效果）")
+                .description("投入3点解锁：手持卓越前线或永恒枪械工坊：零（TaCZ）的枪械、"
+                        + "或操作卓越前线的载具武器时热量恒为 0，既不会升温也不会过热锁死"
+                        + "（需要安装对应模组，未安装时该属性无效果）")
                 .build(),
 
             create("no_recoil").category(StatCategory.ATTACK)
                 .toggle()
                 .maxLevel(3)
-                .description("投入3点解锁：卓越前线的枪械开火时视角不再被后坐力往上顶，"
-                        + "瞄准时的呼吸晃动与载具开火震屏也一并消除，弹着点自己控制"
-                        + "（需要安装卓越前线，未安装时该属性无效果）")
+                .description("投入3点解锁：卓越前线或永恒枪械工坊：零（TaCZ）的枪械开火时视角不再被后坐力往上顶，"
+                        + "卓越前线的瞄准呼吸晃动与载具开火震屏也一并消除，弹着点自己控制"
+                        + "（需要安装对应模组，未安装时该属性无效果）")
                 .build(),
 
             create("multi_shot").category(StatCategory.ATTACK)
@@ -1108,6 +1109,13 @@ public final class StatType {
                 .toggle()
                 .maxLevel(1)
                 .description("开启后背包 / 装备 / 饰品的耐久始终补满，并且不再消耗耐久")
+                .build(),
+
+            create("item_bag").category(StatCategory.UTILITY)
+                .toggle()
+                .maxLevel(1)
+                .description("开启后获得『无尽背包』：捡到的物品直接收进背包（不占原版 36 格），"
+                        + "按 B 键或在原版物品栏右上角打开；随身工作台 / 熔炉 / 铁砧等会直接从这里取料")
                 .build(),
 
             create("use_speed").category(StatCategory.UTILITY)
