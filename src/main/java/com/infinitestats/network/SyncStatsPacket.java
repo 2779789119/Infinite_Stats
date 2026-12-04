@@ -39,6 +39,10 @@ public final class SyncStatsPacket {
     private Set<String> autoDepositBlacklist;
     private Set<String> autoDepositWhitelist;
     private Set<String> disabledStats;
+    private Set<String> attackEffects;
+    private boolean attackEffectsSelf;
+    private int attackEffectDuration;
+    private int attackEffectAmplifier;
 
     /**
      * 从快照创建
@@ -61,6 +65,10 @@ public final class SyncStatsPacket {
         this.autoDepositBlacklist = snapshot.autoDepositBlacklist;
         this.autoDepositWhitelist = snapshot.autoDepositWhitelist;
         this.disabledStats = snapshot.disabledStats;
+        this.attackEffects = snapshot.attackEffects;
+        this.attackEffectsSelf = snapshot.attackEffectsSelf;
+        this.attackEffectDuration = snapshot.attackEffectDuration;
+        this.attackEffectAmplifier = snapshot.attackEffectAmplifier;
     }
 
     /**
@@ -134,6 +142,14 @@ public final class SyncStatsPacket {
         int disabledCount = buf.readVarInt();
         this.disabledStats = new HashSet<>();
         for (int i = 0; i < disabledCount; i++) disabledStats.add(buf.readUtf());
+
+        // 读取攻击附带效果
+        this.attackEffects = new HashSet<>();
+        int attackEffectCount = buf.readVarInt();
+        for (int i = 0; i < attackEffectCount; i++) attackEffects.add(buf.readUtf());
+        this.attackEffectsSelf = buf.readBoolean();
+        this.attackEffectDuration = buf.readVarInt();
+        this.attackEffectAmplifier = buf.readVarInt();
     }
 
     /**
@@ -204,6 +220,14 @@ public final class SyncStatsPacket {
         Set<String> disabled = msg.disabledStats != null ? msg.disabledStats : Set.of();
         buf.writeVarInt(disabled.size());
         for (String id : disabled) buf.writeUtf(id);
+
+        // 写入攻击附带效果
+        Set<String> attack = msg.attackEffects != null ? msg.attackEffects : Set.of();
+        buf.writeVarInt(attack.size());
+        for (String id : attack) buf.writeUtf(id);
+        buf.writeBoolean(msg.attackEffectsSelf);
+        buf.writeVarInt(msg.attackEffectDuration);
+        buf.writeVarInt(msg.attackEffectAmplifier);
     }
 
     /**
@@ -240,7 +264,11 @@ public final class SyncStatsPacket {
                         msg.autoDepositUseWhitelist,
                         msg.autoDepositBlacklist,
                         msg.autoDepositWhitelist,
-                        msg.disabledStats
+                        msg.disabledStats,
+                        msg.attackEffects,
+                        msg.attackEffectsSelf,
+                        msg.attackEffectDuration,
+                        msg.attackEffectAmplifier
                 );
                 stats.restoreFromSnapshot(snapshot);
             });
@@ -268,7 +296,11 @@ public final class SyncStatsPacket {
                 autoDepositUseWhitelist,
                 autoDepositBlacklist,
                 autoDepositWhitelist,
-                disabledStats
+                disabledStats,
+                attackEffects,
+                attackEffectsSelf,
+                attackEffectDuration,
+                attackEffectAmplifier
         );
     }
 }

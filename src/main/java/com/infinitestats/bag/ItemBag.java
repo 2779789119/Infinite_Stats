@@ -1,5 +1,6 @@
 package com.infinitestats.bag;
 
+import com.infinitestats.util.ItemSort;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -39,14 +40,26 @@ public final class ItemBag {
     /** 所有条目的数量总和。 */
     private long totalCount;
 
+    /**
+     * 严格单调的时间戳序列：同一毫秒内连续存入/取出也要能分出先后，
+     * 否则「全部存入」一次收 36 格会得到一堆相同时间，排序又退化成名称。
+     */
+    private long lastStamp;
+
     /** 一条记录：{@code proto} 的 count 恒为 1，真实数量在 {@link #count}。 */
     public static final class Entry {
         final ItemStack proto;
         long count;
+        /** 首次进入背包的时间（毫秒），0 = 老存档没有记录。 */
+        long insertedAt;
+        /** 数量最后一次发生变化的时间（毫秒），0 = 老存档没有记录。 */
+        long modifiedAt;
 
-        Entry(ItemStack proto, long count) {
+        Entry(ItemStack proto, long count, long insertedAt, long modifiedAt) {
             this.proto = proto;
             this.count = count;
+            this.insertedAt = insertedAt;
+            this.modifiedAt = modifiedAt;
         }
 
         public ItemStack prototype() {
@@ -55,6 +68,14 @@ public final class ItemBag {
 
         public long count() {
             return count;
+        }
+
+        public long insertedAt() {
+            return insertedAt;
+        }
+
+        public long modifiedAt() {
+            return modifiedAt;
         }
     }
 
@@ -90,6 +111,7 @@ public final class ItemBag {
         ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
         if (id == null) return amount;
 
+        long now = nextStamp();
         List<Entry> list = buckets.get(id);
         if (list == null) {
             list = new ArrayList<>(1);
@@ -98,17 +120,16 @@ public final class ItemBag {
         for (Entry e : list) {
             if (ItemStack.isSameItemSameTags(e.proto, stack)) {
                 e.count += amount;
+                e.modifiedAt = now;
                 totalCount += amount;
                 return 0;
             }
         }
         ItemStack proto = stack.copy();
         proto.setCount(1);
-        list.add(new Entry(proto, amount));
+        list.add(new Entry(proto, amount, now, now));
         kindCount++;
         totalCount += amount;
-        // 新条目应出现在「最近获得」的位置：按物品 id 分桶会打乱全局插入顺序，
-        // 展示顺序由界面自己排序，这里不做额外处理。
         return 0;
     }
 
@@ -151,6 +172,7 @@ public final class ItemBag {
             long taken = Math.min(want, e.count);
             if (taken <= 0) return ItemStack.EMPTY;
             e.count -= taken;
+            e.modifiedAt = nextStamp();
             totalCount -= taken;
             if (e.count <= 0) {
                 list.remove(i);
@@ -196,18 +218,62 @@ public final class ItemBag {
         return out;
     }
 
+    /**
+     * 给排序用的时间来源：按「物品 + NBT」查条目上记录的存入 / 修改时间。
+     * <p>
+     * 这两个时间由账本自己维护并随玩家数据落盘，不是「本次会话第一次看到」，
+     * 因此退出重进、换维度、死亡重生之后排序仍然成立。
+     */
+    public ItemSort.TimeSource timeSource() {
+        return new ItemSort.TimeSource() {
+            @Override
+            public long inserted(ItemStack stack) {
+                return timeOf(stack, true);
+            }
+
+            @Override
+            public long modified(ItemStack stack) {
+                return timeOf(stack, false);
+            }
+        };
+    }
+
+    private long timeOf(ItemStack stack, boolean inserted) {
+        if (stack == null || stack.isEmpty()) return 0L;
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (id == null) return 0L;
+        List<Entry> list = buckets.get(id);
+        if (list == null) return 0L;
+        for (Entry e : list) {
+            if (ItemStack.isSameItemSameTags(e.proto, stack)) {
+                return inserted ? e.insertedAt : e.modifiedAt;
+            }
+        }
+        return 0L;
+    }
+
+    /** 取一个严格递增的时间戳：同一毫秒内的连续操作也不会并列。 */
+    private long nextStamp() {
+        long now = System.currentTimeMillis();
+        if (now <= lastStamp) now = lastStamp + 1;
+        lastStamp = now;
+        return now;
+    }
+
     public void copyFrom(ItemBag other) {
         clear();
         if (other == null) return;
         for (Map.Entry<ResourceLocation, List<Entry>> bucket : other.buckets.entrySet()) {
             List<Entry> copy = new ArrayList<>(bucket.getValue().size());
             for (Entry src : bucket.getValue()) {
-                copy.add(new Entry(src.proto.copyWithCount(1), src.count));
+                copy.add(new Entry(src.proto.copyWithCount(1), src.count,
+                        src.insertedAt, src.modifiedAt));
             }
             buckets.put(bucket.getKey(), copy);
         }
         kindCount = other.kindCount;
         totalCount = other.totalCount;
+        lastStamp = other.lastStamp;
     }
 
     // ======================== 序列化 ========================
@@ -219,9 +285,13 @@ public final class ItemBag {
             CompoundTag tag = new CompoundTag();
             tag.put("Item", e.proto.copyWithCount(1).save(new CompoundTag()));
             tag.putLong("Count", e.count);
+            // 时间戳跟着存档走：存入 / 修改时间排序在重启后依然是真实顺序
+            tag.putLong("Inserted", e.insertedAt);
+            tag.putLong("Modified", e.modifiedAt);
             list.add(tag);
         }
         root.put("Entries", list);
+        root.putLong("LastStamp", lastStamp);
         return root;
     }
 
@@ -235,6 +305,11 @@ public final class ItemBag {
             long count = tag.getLong("Count");
             if (proto.isEmpty() || count <= 0) continue;
 
+            long insertedAt = tag.getLong("Inserted");
+            long modifiedAt = tag.getLong("Modified");
+            if (modifiedAt <= 0) modifiedAt = insertedAt;
+            lastStamp = Math.max(lastStamp, Math.max(insertedAt, modifiedAt));
+
             ResourceLocation id = BuiltInRegistries.ITEM.getKey(proto.getItem());
             if (id == null) continue;
             List<Entry> existing = buckets.get(id);
@@ -247,16 +322,26 @@ public final class ItemBag {
             for (Entry e : existing) {
                 if (ItemStack.isSameItemSameTags(e.proto, one)) {
                     e.count += count;
+                    e.insertedAt = earlier(e.insertedAt, insertedAt);
+                    e.modifiedAt = Math.max(e.modifiedAt, modifiedAt);
                     totalCount += count;
                     merged = true;
                     break;
                 }
             }
             if (!merged) {
-                existing.add(new Entry(one, count));
+                existing.add(new Entry(one, count, insertedAt, modifiedAt));
                 kindCount++;
                 totalCount += count;
             }
         }
+        lastStamp = Math.max(lastStamp, root.getLong("LastStamp"));
+    }
+
+    /** 合并重复条目时取更早的存入时间（0 视为「没有记录」）。 */
+    private static long earlier(long a, long b) {
+        if (a <= 0) return b;
+        if (b <= 0) return a;
+        return Math.min(a, b);
     }
 }

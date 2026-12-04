@@ -93,7 +93,10 @@ public final class NetworkHandler {
     // 38：传送点面板新增「传送到私人维度」按钮：新增 PrivateDimensionPacket
     // 39：私人维度设置界面：新增 SyncPrivateDimensionSettingsPacket / UpdatePrivateDimensionSettingsPacket
     // 40：私人维度设置新增「飞行 / 强加载」两项，上面两个设置包各加两个字段
-    private static final String PROTOCOL_VERSION = "40";
+    // 41：新增 UpdateAttackEffectsPacket（攻击附带效果名单 / 对象 / 时长 / 等级），
+    //     SyncStatsPacket 同步这四项
+    // 42：随身工作台新增复制模式：新增 CraftingCopyModePacket
+    private static final String PROTOCOL_VERSION = "42";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(InfiniteStats.MODID, "main"),
             () -> PROTOCOL_VERSION,
@@ -195,6 +198,10 @@ public final class NetworkHandler {
                 CraftingOutputModePacket::encode,
                 CraftingOutputModePacket::decode,
                 CraftingOutputModePacket::handle);
+        CHANNEL.registerMessage(packetId++, CraftingCopyModePacket.class,
+                CraftingCopyModePacket::encode,
+                CraftingCopyModePacket::decode,
+                CraftingCopyModePacket::handle);
         CHANNEL.registerMessage(packetId++, FurnaceRSRefillOrePacket.class,
                 FurnaceRSRefillOrePacket::encode,
                 FurnaceRSRefillOrePacket::decode,
@@ -231,6 +238,12 @@ public final class NetworkHandler {
                 UpdateBuffFilterPacket::encode,
                 UpdateBuffFilterPacket::decode,
                 UpdateBuffFilterPacket::handle);
+
+        // 攻击附带效果更新数据包（客户端 → 服务器）
+        CHANNEL.registerMessage(packetId++, UpdateAttackEffectsPacket.class,
+                UpdateAttackEffectsPacket::encode,
+                UpdateAttackEffectsPacket::decode,
+                UpdateAttackEffectsPacket::handle);
 
         // 连锁挖掘设置：客户端提交（客户端 → 服务器）
         CHANNEL.registerMessage(packetId++, UpdateVeinMinerConfigPacket.class,
@@ -541,6 +554,12 @@ public final class NetworkHandler {
                 SwipeDepositPacket::decode,
                 SwipeDepositPacket::handle);
 
+        // EMI「+ 一键摆料」：客户端只发配方 id，服务端从物品栏 + 无尽背包扣料并填进工作台
+        CHANNEL.registerMessage(packetId++, FillRecipePacket.class,
+                FillRecipePacket::encode,
+                FillRecipePacket::decode,
+                FillRecipePacket::handle);
+
         // 私人维度：进去 / 回主世界（客户端 → 服务器）
         CHANNEL.registerMessage(packetId++, PrivateDimensionPacket.class,
                 PrivateDimensionPacket::encode,
@@ -831,6 +850,65 @@ public final class NetworkHandler {
                 player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
                     stats.setBuffFilterList(new HashSet<>(msg.effectIds), msg.useBlacklist);
                     stats.setProtectAcrossDeath(msg.protectAcrossDeath);
+                    // 同步回客户端
+                    syncToClient(player);
+                });
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
+
+    /**
+     * 攻击附带效果更新数据包（效果名单 + 施加对象 + 持续时长 + 等级一起提交）。
+     */
+    public static final class UpdateAttackEffectsPacket {
+        private final Set<String> effectIds;
+        private final boolean applyToSelf;
+        private final int duration;
+        private final int amplifier;
+
+        public UpdateAttackEffectsPacket(Set<String> effectIds, boolean applyToSelf, int duration, int amplifier) {
+            this.effectIds = effectIds;
+            this.applyToSelf = applyToSelf;
+            this.duration = duration;
+            this.amplifier = amplifier;
+        }
+
+        public static void encode(UpdateAttackEffectsPacket msg, FriendlyByteBuf buf) {
+            Set<String> ids = msg.effectIds != null ? msg.effectIds : Set.of();
+            buf.writeVarInt(ids.size());
+            for (String id : ids) {
+                buf.writeUtf(id);
+            }
+            buf.writeBoolean(msg.applyToSelf);
+            buf.writeVarInt(msg.duration);
+            buf.writeVarInt(msg.amplifier);
+        }
+
+        public static UpdateAttackEffectsPacket decode(FriendlyByteBuf buf) {
+            int count = buf.readVarInt();
+            Set<String> ids = new HashSet<>();
+            for (int i = 0; i < count; i++) {
+                ids.add(buf.readUtf());
+            }
+            boolean applyToSelf = buf.readBoolean();
+            int duration = buf.readVarInt();
+            int amplifier = buf.readVarInt();
+            return new UpdateAttackEffectsPacket(ids, applyToSelf, duration, amplifier);
+        }
+
+        public static void handle(UpdateAttackEffectsPacket msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                ServerPlayer player = ctx.get().getSender();
+                if (player == null) return;
+
+                player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
+                    // 服务端只认合法效果 ID（PlayerStats 内部会过滤通配 / 非法 ID），
+                    // 时长与等级也在 setter 里夹到合法区间，避免客户端塞进异常值。
+                    stats.setAttackEffects(new HashSet<>(msg.effectIds));
+                    stats.setAttackEffectsSelf(msg.applyToSelf);
+                    stats.setAttackEffectDuration(msg.duration);
+                    stats.setAttackEffectAmplifier(msg.amplifier);
                     // 同步回客户端
                     syncToClient(player);
                 });
@@ -2101,6 +2179,28 @@ public final class NetworkHandler {
                 ServerPlayer player = ctx.get().getSender();
                 if (player == null) return;
                 if (player.containerMenu instanceof PortableCraftingMenu m) m.toggleOutputToStorage();
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
+
+    /** 工作台：切换复制模式（网格里的任意物品原样复制，且不消耗材料）。 */
+    public static final class CraftingCopyModePacket {
+        public CraftingCopyModePacket() {
+        }
+
+        public static void encode(CraftingCopyModePacket msg, FriendlyByteBuf buf) {
+        }
+
+        public static CraftingCopyModePacket decode(FriendlyByteBuf buf) {
+            return new CraftingCopyModePacket();
+        }
+
+        public static void handle(CraftingCopyModePacket msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                ServerPlayer player = ctx.get().getSender();
+                if (player == null) return;
+                if (player.containerMenu instanceof PortableCraftingMenu m) m.toggleCopyMode();
             });
             ctx.get().setPacketHandled(true);
         }
@@ -3487,6 +3587,38 @@ public final class NetworkHandler {
     }
 
     /**
+     * 客户端 → 服务器：EMI「+ 一键摆料」。
+     * <p>
+     * 只发<b>配方 id</b>：材料清单由服务端用原版配方表还原，客户端伪造不了「要扣什么」——
+     * 顶多是让服务端去摆一个自己本来就有的配方。工作台没开、材料不够时服务端会直接不动。
+     */
+    public static final class FillRecipePacket {
+
+        private final ResourceLocation recipeId;
+
+        public FillRecipePacket(ResourceLocation recipeId) {
+            this.recipeId = recipeId;
+        }
+
+        public static void encode(FillRecipePacket msg, FriendlyByteBuf buf) {
+            buf.writeResourceLocation(msg.recipeId == null ? new ResourceLocation("", "") : msg.recipeId);
+        }
+
+        public static FillRecipePacket decode(FriendlyByteBuf buf) {
+            return new FillRecipePacket(buf.readResourceLocation());
+        }
+
+        public static void handle(FillRecipePacket msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                ServerPlayer player = ctx.get().getSender();
+                if (player == null) return;
+                com.infinitestats.crafting.BagRecipeFiller.fill(player, msg.recipeId);
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
+
+    /**
      * 服务器 → 客户端：背包内容，按批发送。
      * <p>
      * 条目可能上千，单包会撞上 Forge 的包大小上限，因此 {@code first}/{@code last}
@@ -3495,6 +3627,10 @@ public final class NetworkHandler {
     public static final class SyncItemBagPacket {
         private final byte source;
         private final List<ItemStack> items;
+        /** 与 {@link #items} 一一对应的存入时间（毫秒），0 = 没有记录。 */
+        private final long[] inserted;
+        /** 与 {@link #items} 一一对应的修改时间（毫秒），0 = 没有记录。 */
+        private final long[] modified;
         private final boolean first;
         private final boolean last;
         /** 该类数据的真实种类数（网络标签页可能只发了前 N 种，界面据此提示「仅显示前 N 种」）。 */
@@ -3502,21 +3638,36 @@ public final class NetworkHandler {
 
         public SyncItemBagPacket(byte source, List<ItemStack> items,
                                  boolean first, boolean last, int totalKinds) {
+            this(source, items, null, null, first, last, totalKinds);
+        }
+
+        public SyncItemBagPacket(byte source, List<ItemStack> items,
+                                 long[] inserted, long[] modified,
+                                 boolean first, boolean last, int totalKinds) {
             this.source = source;
             this.items = items == null ? List.of() : items;
+            this.inserted = inserted;
+            this.modified = modified;
             this.first = first;
             this.last = last;
             this.totalKinds = totalKinds;
         }
 
+        private static long timeAt(long[] times, int index) {
+            return times != null && index < times.length ? times[index] : 0L;
+        }
+
         public static void encode(SyncItemBagPacket msg, FriendlyByteBuf buf) {
             buf.writeByte(msg.source);
             buf.writeVarInt(msg.items.size());
-            for (ItemStack stack : msg.items) {
+            for (int i = 0; i < msg.items.size(); i++) {
+                ItemStack stack = msg.items.get(i);
                 if (stack == null || stack.isEmpty()) {
-                    // 占位，保证每个条目都有「原型 + 数量」两段，解码时不会错位
+                    // 占位，保证每个条目都有「原型 + 数量 + 两个时间」四段，解码时不会错位
                     buf.writeItem(ItemStack.EMPTY);
                     buf.writeVarInt(0);
+                    buf.writeLong(0L);
+                    buf.writeLong(0L);
                     continue;
                 }
                 // 关键：Forge 的 writeItem 用 byte 写数量，超过 127 会变成负数，
@@ -3527,6 +3678,8 @@ public final class NetworkHandler {
                 proto.setCount(1);
                 buf.writeItem(proto);
                 buf.writeVarInt(Math.max(1, count));
+                buf.writeLong(timeAt(msg.inserted, i));
+                buf.writeLong(timeAt(msg.modified, i));
             }
             buf.writeBoolean(msg.first);
             buf.writeBoolean(msg.last);
@@ -3537,20 +3690,33 @@ public final class NetworkHandler {
             byte source = buf.readByte();
             int count = buf.readVarInt();
             List<ItemStack> items = new java.util.ArrayList<>(count);
+            long[] inserted = new long[count];
+            long[] modified = new long[count];
+            int kept = 0;
             for (int i = 0; i < count; i++) {
                 ItemStack stack = buf.readItem();
                 int amount = buf.readVarInt();
+                long insertedAt = buf.readLong();
+                long modifiedAt = buf.readLong();
                 if (stack.isEmpty() || amount <= 0) continue;
                 stack.setCount(amount);
                 items.add(stack);
+                inserted[kept] = insertedAt;
+                modified[kept] = modifiedAt;
+                kept++;
             }
-            return new SyncItemBagPacket(source, items,
+            if (kept != count) {
+                inserted = java.util.Arrays.copyOf(inserted, kept);
+                modified = java.util.Arrays.copyOf(modified, kept);
+            }
+            return new SyncItemBagPacket(source, items, inserted, modified,
                     buf.readBoolean(), buf.readBoolean(), buf.readVarInt());
         }
 
         public static void handle(SyncItemBagPacket msg, Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> com.infinitestats.client.ClientItemBag.apply(
-                    msg.source, msg.items, msg.first, msg.last, msg.totalKinds));
+                    msg.source, msg.items, msg.inserted, msg.modified,
+                    msg.first, msg.last, msg.totalKinds));
             ctx.get().setPacketHandled(true);
         }
     }

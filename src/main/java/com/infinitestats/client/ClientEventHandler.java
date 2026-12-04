@@ -237,7 +237,8 @@ public final class ClientEventHandler {
      * <p>
      * 排除玩家背包界面：那里已经有「打开无尽背包」的按钮，而且它的槽位是盔甲 / 副手 /
      * 2×2 合成格，一键收会把身上的装备扒下来。创造模式物品栏同样排除 ——
-     * 那里列的是「所有物品」，收一次等于把创造栏整页抄进背包。
+     * 那里列的是「所有物品」，收一次等于把创造栏整页抄进背包。Curios 的饰品栏界面同理
+     * 排除，见 {@link #isCuriosScreen}。
      */
     @SubscribeEvent
     public static void onContainerScreenInit(net.minecraftforge.client.event.ScreenEvent.Init.Post event) {
@@ -246,6 +247,7 @@ public final class ClientEventHandler {
         }
         if (screen instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen) return;
         if (screen instanceof net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen) return;
+        if (isCuriosScreen(screen)) return;
         Minecraft mc = Minecraft.getInstance();
         if (!bagUnlocked(mc)) return;
 
@@ -264,6 +266,20 @@ public final class ClientEventHandler {
                                 Component.translatable("gui.infinitestats.bag.deposit_tip")))
                         .build();
         event.addListener(button);
+    }
+
+    /**
+     * 是否是 Curios 的饰品栏界面（按类名反射判断，避免编译期依赖）。
+     * <p>
+     * 那里除了玩家背包就是佩戴中的饰品/装备槽，一键收会把身上的东西扒下来；而且这个界面
+     * 几乎占满屏幕宽度，左右两侧都没有外部空间，按钮只能被挤到右上角、正好压住
+     * 「饰品 / 背包」切换页签，所以整个界面都不挂这个按钮。
+     */
+    private static boolean isCuriosScreen(Object screen) {
+        for (Class<?> type = screen.getClass(); type != null; type = type.getSuperclass()) {
+            if (type.getName().startsWith("top.theillusivec4.curios.")) return true;
+        }
+        return false;
     }
 
     /**
@@ -454,6 +470,10 @@ public final class ClientEventHandler {
             applyJumpBoost(player, stats);
             // N 段跳 / 爬梯加速：移动是客户端权威的，必须本地改速度
             applyMovementExtras(player, stats);
+            // 鞘翅速度：被动提高滑翔时的巡航速度
+            applyElytraSpeed(player, stats);
+            // 鞘翅加速：滑翔时按住快捷键，沿视线方向持续推进
+            applyElytraBoost(player, stats);
         });
     }
 
@@ -653,6 +673,110 @@ public final class ClientEventHandler {
                     player.getY() + 0.05D,
                     player.getZ() + (player.getRandom().nextDouble() - 0.5D) * 0.6D,
                     0.0D, 0.02D, 0.0D);
+        }
+    }
+
+    // ========== 鞘翅速度（客户端） ==========
+
+    /**
+     * 鞘翅巡航速度的硬上限（格/tick）。
+     * <p>
+     * 原版俯冲本身就能到 3 格/tick 左右，这里只限制本属性额外推进到的速度，
+     * 给多人服务器的移动校验留余量；属性再高也不会超过它。
+     */
+    private static final double ELYTRA_SPEED_HARD_CAP = 3.0D;
+    /** 每 1.0 的加成、每 tick 沿水平速度方向补充的速度（与 1% 的滑翔阻力对应，稳态约 +1.0 格/tick）。 */
+    private static final double ELYTRA_SPEED_ACCEL = 0.01D;
+
+    /**
+     * 鞘翅速度（被动）：按属性提高滑翔时的巡航水平速度。
+     * <p>
+     * 滑翔没有「输入加速度」可以放大，每 tick 的水平阻力又只有 1%，所以这里沿当前
+     * 水平速度方向补一个很小的推进：推进量 ÷ 1% 阻力 ≈ 稳态额外速度，属性面板上
+     * 「每点 +2%」直接体现为巡航速度逐步提高，而俯冲时原版本来就有的高速不会被削掉。
+     * <p>
+     * 只改水平分量，垂直方向仍完全交给原版滑翔物理；低于 0.05 格/tick（刚开伞、
+     * 接近垂直下落）时方向不稳定，不推进。
+     */
+    private static void applyElytraSpeed(LocalPlayer player, PlayerStats stats) {
+        if (!player.isFallFlying() || player.isSpectator() || player.getAbilities().flying) return;
+
+        float bonus = stats.getStatValue("elytra_speed");
+        if (bonus <= 0) return;
+
+        Vec3 motion = player.getDeltaMovement();
+        double horizontal = motion.horizontalDistance();
+        if (horizontal < 0.05D || horizontal >= ELYTRA_SPEED_HARD_CAP) return;
+
+        double add = Math.min(ELYTRA_SPEED_ACCEL * bonus, ELYTRA_SPEED_HARD_CAP - horizontal);
+        double scale = (horizontal + add) / horizontal;
+        player.setDeltaMovement(motion.x * scale, motion.y, motion.z * scale);
+        player.hasImpulse = true;
+    }
+
+    // ========== 鞘翅加速（客户端） ==========
+
+    /** 沿视线方向允许推进到的最高速度（格/tick）；原版烟花火箭大致是 1.5 左右。 */
+    private static final double ELYTRA_BOOST_MAX_SPEED = 1.6D;
+    /** 每 tick 沿视线方向补充的速度。 */
+    private static final double ELYTRA_BOOST_ACCEL = 0.09D;
+
+    /** 上一 tick 加速键是否按下（用于播放启动音效）。 */
+    private static boolean elytraBoostWasDown;
+
+    /**
+     * 鞘翅加速：滑翔时按住快捷键，沿视线方向持续推进。
+     * <p>
+     * 推力必须加在 tick 末尾：原版 {@code LivingEntity#travel} 每 tick 会按视角重算滑翔速度，
+     * 在这里补上的速度正好成为下一 tick 的初始速度。只补「沿视线方向还没到上限」的那部分，
+     * 因此原先俯冲攒下的高速不会被人为削掉，朝上拉视角也能爬升。
+     * <p>
+     * 上限与推力都受「鞘翅速度」加成：点数越高，按住空格能冲到的速度越快，
+     * 且加速上限本身不封顶（点数可以无限堆）。玩家移动是客户端权威的，推进直接在本地完成，
+     * 不需要服务端参与，也不消耗任何耐久。
+     */
+    private static void applyElytraBoost(LocalPlayer player, PlayerStats stats) {
+        var mc = Minecraft.getInstance();
+        boolean down = ClientSetup.ELYTRA_BOOST_KEY.isDown() && mc.screen == null;
+        boolean active = stats.isToggleActive("elytra_boost")
+                && player.isFallFlying()
+                && !player.isSpectator()
+                && !player.getAbilities().flying;
+
+        if (!down || !active) {
+            elytraBoostWasDown = false;
+            return;
+        }
+
+        // 「鞘翅速度」同时放大加速上限与推力；负向加点不会把上限压低
+        float speedBonus = Math.max(0.0F, stats.getStatValue("elytra_speed"));
+        double maxSpeed = ELYTRA_BOOST_MAX_SPEED * (1.0D + speedBonus);
+        double accel = ELYTRA_BOOST_ACCEL * (1.0D + speedBonus);
+
+        // 沿视线方向的当前速度：到上限就只保留原版物理，不再额外推进
+        Vec3 look = player.getLookAngle();
+        Vec3 motion = player.getDeltaMovement();
+        double along = motion.dot(look);
+        if (along < maxSpeed) {
+            double add = Math.min(accel, maxSpeed - along);
+            player.setDeltaMovement(motion.add(look.scale(add)));
+            player.hasImpulse = true;
+        }
+
+        // 尾焰：固定在玩家身后，向视线反方向轻微散开
+        Vec3 back = look.scale(-0.7D);
+        double x = player.getX() + back.x + (player.getRandom().nextDouble() - 0.5D) * 0.35D;
+        double y = player.getY() + 0.5D + back.y + (player.getRandom().nextDouble() - 0.5D) * 0.35D;
+        double z = player.getZ() + back.z + (player.getRandom().nextDouble() - 0.5D) * 0.35D;
+        player.level().addParticle(ParticleTypes.FIREWORK, x, y, z,
+                -look.x * 0.15D, -look.y * 0.15D, -look.z * 0.15D);
+        if (player.tickCount % 3 == 0) {
+            player.level().addParticle(ParticleTypes.CLOUD, x, y, z, 0.0D, 0.0D, 0.0D);
+        }
+
+        if (!elytraBoostWasDown) {
+            player.playSound(SoundEvents.FIREWORK_ROCKET_LAUNCH, 0.6F, 1.3F);
+            elytraBoostWasDown = true;
         }
     }
 

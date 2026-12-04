@@ -6,10 +6,8 @@ import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 客户端侧的「无尽背包」内容缓存 —— 两个来源各存一份：
@@ -37,18 +35,21 @@ public final class ClientItemBag {
     /** 网络真实种类数（可能大于实际收到的条数 —— 服务端会截断）。 */
     private static volatile int networkTotalKinds;
 
-    /**
-     * 正在接收的一批数据（学超越维度的「客户端稳定视图」）：
+    /** 正在接收的一批数据（学超越维度的「客户端稳定视图」）：
      * 服务端按 200 条分包推送，如果每收到一包就替换列表，界面会在几百毫秒内
      * 连续重建/重排好几次，滚动位置和悬停目标都会跳。这里先攒到 last 包再一次性替换。
      */
     private static final List<ItemStack> PENDING_BAG = new ArrayList<>();
     private static final List<ItemStack> PENDING_NETWORK = new ArrayList<>();
 
+    /** 与上面两个 pending 列表一一对应的时间（[0] 存入 / [1] 修改）。 */
+    private static final List<long[]> PENDING_BAG_TIMES = new ArrayList<>();
+    private static final List<long[]> PENDING_NETWORK_TIMES = new ArrayList<>();
+
     /**
-     * 客户端观察到的物品时间（BD 的 INSERTED_TIME / MODIFIED_TIME）：
-     * 首次出现在同步列表里 = 存入时间，数量变化 = 修改时间。
-     * 数组：[0] 首次看到，[1] 最后变化，[2] 上次数量。
+     * 服务端随同步包下发的时间（BD 的 INSERTED_TIME / MODIFIED_TIME）。
+     * 无尽背包的时间由背包账本自己维护并落盘；存储网络的时间是服务端观察值。
+     * 数组：[0] 存入时间，[1] 最后修改时间。
      */
     private static final Map<String, long[]> BAG_TIME = new HashMap<>();
     private static final Map<String, long[]> NET_TIME = new HashMap<>();
@@ -72,20 +73,33 @@ public final class ClientItemBag {
         return networkTotalKinds;
     }
 
-    public static void apply(byte source, List<ItemStack> batch, boolean first, boolean last, int totalKinds) {
+    public static void apply(byte source, List<ItemStack> batch,
+                             long[] inserted, long[] modified,
+                             boolean first, boolean last, int totalKinds) {
         boolean network = source == ItemBagProvider.SOURCE_NETWORK;
         List<ItemStack> pending = network ? PENDING_NETWORK : PENDING_BAG;
-        if (first) pending.clear();
+        List<long[]> pendingTimes = network ? PENDING_NETWORK_TIMES : PENDING_BAG_TIMES;
+        if (first) {
+            pending.clear();
+            pendingTimes.clear();
+        }
         if (batch != null) {
-            for (ItemStack stack : batch) {
-                if (stack != null && !stack.isEmpty()) pending.add(stack);
+            for (int i = 0; i < batch.size(); i++) {
+                ItemStack stack = batch.get(i);
+                if (stack == null || stack.isEmpty()) continue;
+                pending.add(stack);
+                pendingTimes.add(new long[]{
+                        inserted != null && i < inserted.length ? inserted[i] : 0L,
+                        modified != null && i < modified.length ? modified[i] : 0L});
             }
         }
         // 中间批次只攒不替换：界面看到的始终是上一份完整数据，不会出现「空一下再满」
         if (!last) return;
 
         List<ItemStack> next = new ArrayList<>(pending);
+        List<long[]> times = new ArrayList<>(pendingTimes);
         pending.clear();
+        pendingTimes.clear();
         if (network) {
             networkItems = next;
             networkLoaded = true;
@@ -96,26 +110,18 @@ public final class ClientItemBag {
             bagLoaded = true;
             bagVersion++;
         }
-        updateTimes(network, next);
+        applyTimes(network, next, times);
     }
 
-    /** 按「首次出现 / 数量变化」维护时间戳，供存入时间、修改时间排序使用。 */
-    private static void updateTimes(boolean network, List<ItemStack> items) {
-        Map<String, long[]> times = network ? NET_TIME : BAG_TIME;
-        long now = System.currentTimeMillis();
-        Set<String> alive = new HashSet<>();
-        for (ItemStack stack : items) {
-            String key = timeKey(stack);
-            alive.add(key);
-            long[] t = times.get(key);
-            if (t == null) {
-                times.put(key, new long[]{now, now, stack.getCount()});
-            } else if (t[2] != stack.getCount()) {
-                t[1] = now;
-                t[2] = stack.getCount();
-            }
+    /** 用服务端下发的时间重建整张表：排序不再依赖「本次会话观察到了什么」。 */
+    private static void applyTimes(boolean network, List<ItemStack> items, List<long[]> times) {
+        Map<String, long[]> map = network ? NET_TIME : BAG_TIME;
+        map.clear();
+        int size = Math.min(items.size(), times.size());
+        for (int i = 0; i < size; i++) {
+            long[] t = times.get(i);
+            map.put(timeKey(items.get(i)), new long[]{t[0], t[1]});
         }
-        times.keySet().removeIf(key -> !alive.contains(key));
     }
 
     /** 给 ItemSort 用的时间来源；没有记录时返回 0（排序退化为名称兜底）。 */
@@ -144,6 +150,8 @@ public final class ClientItemBag {
     public static void reset() {
         PENDING_BAG.clear();
         PENDING_NETWORK.clear();
+        PENDING_BAG_TIMES.clear();
+        PENDING_NETWORK_TIMES.clear();
         BAG_TIME.clear();
         NET_TIME.clear();
         bagItems = List.of();

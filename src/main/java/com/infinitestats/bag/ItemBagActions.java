@@ -288,7 +288,8 @@ public final class ItemBagActions {
     public static void sync(ServerPlayer player) {
         ItemBag bag = bagOf(player);
         sendBatches(player, ItemBagProvider.SOURCE_BAG,
-                bag == null ? List.of() : bag.snapshot(), 0);
+                bag == null ? List.of() : bag.snapshot(),
+                bag == null ? ItemSort.NO_TIMES : bag.timeSource(), 0);
         // 背包变了：让 RS / BD 那边的「背包存储」立刻重算，不用等下一次定时刷新
         com.infinitestats.compat.StorageRelay.requestRefresh();
         // FTB Quests：物品检测任务只认原版物品栏，得主动让它重扫一次（内部有节流）
@@ -310,7 +311,7 @@ public final class ItemBagActions {
     public static void syncNetwork(ServerPlayer player, String query, int sortMode) {
         List<NetworkHandle> nets = networksWithoutBag(player);
         if (nets.isEmpty()) {
-            sendBatches(player, ItemBagProvider.SOURCE_NETWORK, List.of(), 0);
+            sendBatches(player, ItemBagProvider.SOURCE_NETWORK, List.of(), ItemSort.NO_TIMES, 0);
             return;
         }
 
@@ -323,13 +324,14 @@ public final class ItemBagActions {
             if (!query.isEmpty() && !ItemSearch.matches(stack, query)) continue;
             matched.add(stack);
         }
-        sortStacks(matched, sortMode, netTimeSource(player.getUUID()));
+        ItemSort.TimeSource times = netTimeSource(player.getUUID());
+        sortStacks(matched, sortMode, times);
 
         int total = matched.size();
         if (matched.size() > NETWORK_KIND_LIMIT) {
             matched = new ArrayList<>(matched.subList(0, NETWORK_KIND_LIMIT));
         }
-        sendBatches(player, ItemBagProvider.SOURCE_NETWORK, matched, total);
+        sendBatches(player, ItemBagProvider.SOURCE_NETWORK, matched, times, total);
     }
 
     /** 外部存储的全量物品（带 1 秒缓存）。 */
@@ -412,17 +414,28 @@ public final class ItemBagActions {
         items.sort(ItemSort.comparator(sortMode, times));
     }
 
-    private static void sendBatches(ServerPlayer player, byte source, List<ItemStack> items, int totalKinds) {
+    private static void sendBatches(ServerPlayer player, byte source, List<ItemStack> items,
+                                    ItemSort.TimeSource times, int totalKinds) {
         if (items.isEmpty()) {
             NetworkHandler.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                    new NetworkHandler.SyncItemBagPacket(source, List.of(), true, true, totalKinds));
+                    new NetworkHandler.SyncItemBagPacket(source, List.of(),
+                            new long[0], new long[0], true, true, totalKinds));
             return;
         }
         for (int from = 0; from < items.size(); from += SYNC_BATCH) {
             int to = Math.min(from + SYNC_BATCH, items.size());
+            List<ItemStack> batch = items.subList(from, to);
+            int size = batch.size();
+            long[] inserted = new long[size];
+            long[] modified = new long[size];
+            for (int i = 0; i < size; i++) {
+                inserted[i] = times.inserted(batch.get(i));
+                modified[i] = times.modified(batch.get(i));
+            }
             NetworkHandler.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                     new NetworkHandler.SyncItemBagPacket(
-                            source, items.subList(from, to), from == 0, to >= items.size(), totalKinds));
+                            source, batch, inserted, modified,
+                            from == 0, to >= items.size(), totalKinds));
         }
     }
 

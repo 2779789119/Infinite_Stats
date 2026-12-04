@@ -86,6 +86,15 @@ public final class ClientSetup {
             "key.categories.infinitestats"
     );
 
+    /**
+     * 鞘翅加速按键（默认空格）：滑翔时按住，沿视线方向持续加速。
+     */
+    public static final KeyMapping ELYTRA_BOOST_KEY = new KeyMapping(
+            "key.infinitestats.elytra_boost",
+            GLFW.GLFW_KEY_SPACE,
+            "key.categories.infinitestats"
+    );
+
     @SubscribeEvent
     public static void onRegisterKeyMappings(RegisterKeyMappingsEvent event) {
         event.register(OPEN_STATS_KEY);
@@ -96,6 +105,7 @@ public final class ClientSetup {
         event.register(OPEN_WAYPOINT_KEY);
         event.register(OPEN_TOOLS_KEY);
         event.register(OPEN_BAG_KEY);
+        event.register(ELYTRA_BOOST_KEY);
     }
 
     /**

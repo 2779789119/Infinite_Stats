@@ -806,6 +806,12 @@ public final class StatType {
                         + "近战 / 远程 / 法术以及你的召唤物造成的伤害都算")
                 .build(),
 
+            create("attack_effect").category(StatCategory.ATTACK)
+                .toggle()
+                .description("攻击命中时对目标（或自己）施加勾选好的药水效果。"
+                        + "持续时长 / 等级 / 施加对象与效果名单都在「攻击效果」界面配置")
+                .build(),
+
             create("max_health").category(StatCategory.DEFENSE)
                 .attribute("minecraft:generic.max_health")
                 .perPointValue(2.0f)
@@ -920,6 +926,17 @@ public final class StatType {
 
             create("fly").category(StatCategory.MOBILITY)
                 .behavior(StatBehavior.TOGGLE).maxLevel(8).perPointValue(0)
+                .build(),
+
+            create("elytra_boost").category(StatCategory.MOBILITY)
+                .toggle()
+                .description("滑翔时按住「鞘翅加速」快捷键（默认空格）持续加速，速度接近烟花火箭；加速不消耗耐久，最高速度随「鞘翅速度」提高且没有硬上限")
+                .build(),
+
+            create("elytra_speed").category(StatCategory.MOBILITY)
+                .percentage()
+                .perPointValue(0.02f)
+                .description("滑翔时水平移动速度每点 +2%，不需要按键；点数越高巡航越快，同时提高按住加速的最高速度，俯冲原有的高速不受影响")
                 .build(),
 
             create("climb_speed").category(StatCategory.MOBILITY)

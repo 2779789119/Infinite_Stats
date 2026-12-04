@@ -37,6 +37,7 @@ public class PortableCraftingScreen extends AbstractContainerScreen<PortableCraf
     private static final int BTN_H = 18;
 
     private Button outputButton;
+    private Button copyButton;
     private Button multiplierUp;
     private Button multiplierDown;
 
@@ -79,6 +80,10 @@ public class PortableCraftingScreen extends AbstractContainerScreen<PortableCraf
                 () -> NetworkHandler.CHANNEL.sendToServer(
                         new NetworkHandler.CraftingOutputModePacket()),
                 text("output_bag_tip"));
+        copyButton = button(text("copy_off"), COL_X, 118, COL_W,
+                () -> NetworkHandler.CHANNEL.sendToServer(
+                        new NetworkHandler.CraftingCopyModePacket()),
+                text("copy_off_tip"));
         button(text("priority"), COL_X, 96, COL_W,
                 () -> {
                     if (minecraft != null) {
@@ -114,6 +119,12 @@ public class PortableCraftingScreen extends AbstractContainerScreen<PortableCraf
             this.outputButton.setMessage(text(toStorage ? "output_storage" : "output_bag"));
             this.outputButton.setTooltip(Tooltip.create(
                     text(toStorage ? "output_storage_tip" : "output_bag_tip")));
+        }
+        if (this.copyButton != null) {
+            boolean copying = menu.isCopyMode();
+            this.copyButton.setMessage(text(copying ? "copy_on" : "copy_off"));
+            this.copyButton.setTooltip(Tooltip.create(
+                    text(copying ? "copy_on_tip" : "copy_off_tip")));
         }
         super.render(gfx, mouseX, mouseY, partialTick);
         // 原版容器界面的物品悬浮提示要子类自己触发（AbstractContainerScreen#render 不调用 renderTooltip）
@@ -165,6 +176,6 @@ public class PortableCraftingScreen extends AbstractContainerScreen<PortableCraf
 
         // 右栏：存储
         label(gfx, text("storage_label"), COL_X, 62, COL_W, 0x404040);
-        label(gfx, text("jei_hint"), COL_X, 126, COL_W, 0x777777);
+        label(gfx, text("jei_hint"), COL_X, 140, COL_W, 0x777777);
     }
 }

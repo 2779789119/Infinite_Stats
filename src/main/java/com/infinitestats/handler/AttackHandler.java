@@ -611,6 +611,94 @@ public class AttackHandler implements StatEffectHandler {
         target.setHealth((float) Math.min(oldHealth, maxHp.getValue()));
     }
 
+    /**
+     * 攻击附带效果：命中时把「攻击效果」界面里勾选的效果施加到目标（或自己）。
+     * <p>
+     * <b>刻意不走 {@link LivingEntity#addEffect}</b>：那条路径会先过 {@code canBeAffected}
+     * （其它模组的免疫 / 效果过滤在 {@code MobEffectEvent.Applicable} 里直接拒绝），
+     * 再触发 {@code MobEffectEvent.Added}（其它模组可以在事件里把效果移除 / 改掉）。
+     * 这里直接把实例写进已激活效果表，再调用原版的 {@code onEffectAdded} 补上属性修饰符与同步标记 ——
+     * 等效于「强制施加」，只保留原版自己的属性结算，不接受外部拦截。
+     * <p>
+     * 瞬时效果（治疗 / 伤害）仍走 {@code applyInstantenousEffect}，不受持续时间影响。
+     * 主伤害被第三方取消时不会调用（见 {@code StatEventHandler#onLivingHurt}）。
+     */
+    /** 攻击附带效果的施加重入锁：瞬时伤害等效果可能触发新的 hurt，避免递归施加。 */
+    private static final ThreadLocal<Boolean> APPLYING_ATTACK_EFFECTS = ThreadLocal.withInitial(() -> false);
+
+    public static void applyAttackEffects(ServerPlayer player, PlayerStats stats, LivingEntity target) {
+        if (stats == null || target == null) return;
+        if (APPLYING_ATTACK_EFFECTS.get()) return;
+        if (!stats.isToggleActive("attack_effect") || !stats.hasAttackEffects()) return;
+
+        APPLYING_ATTACK_EFFECTS.set(true);
+        try {
+            LivingEntity receiver = stats.isAttackEffectsSelf() ? player : target;
+            if (receiver == null || !receiver.isAlive()) return;
+
+            int duration = stats.getAttackEffectDuration();
+            int amplifier = stats.getAttackEffectAmplifier();
+
+            for (String id : stats.getAttackEffects()) {
+                ResourceLocation rl = ResourceLocation.tryParse(id);
+                if (rl == null) continue;
+                net.minecraft.world.effect.MobEffect effect =
+                        net.minecraftforge.registries.ForgeRegistries.MOB_EFFECTS.getValue(rl);
+                if (effect == null) continue;
+
+                if (effect.isInstantenous()) {
+                    effect.applyInstantenousEffect(player, player, receiver, amplifier, 1.0);
+                } else {
+                    forceApplyEffect(receiver, player, effect, duration, amplifier);
+                }
+            }
+        } finally {
+            APPLYING_ATTACK_EFFECTS.set(false);
+        }
+    }
+
+    /**
+     * 绕过一切外部拦截，把效果直接写进实体的激活效果表。
+     * <p>
+     * 同等级 / 更高级且时长不短于目标值的效果直接跳过 —— 勾了几百个效果时，
+     * 每次命中都重新触发一遍属性修饰符会非常重，而且没有意义。
+     */
+    private static void forceApplyEffect(LivingEntity receiver, ServerPlayer applier,
+                                         net.minecraft.world.effect.MobEffect effect,
+                                         int duration, int amplifier) {
+        Map<net.minecraft.world.effect.MobEffect, net.minecraft.world.effect.MobEffectInstance> active =
+                receiver.getActiveEffectsMap();
+        net.minecraft.world.effect.MobEffectInstance existing = active.get(effect);
+
+        int finalAmplifier = amplifier;
+        int finalDuration = duration;
+        if (existing != null) {
+            finalAmplifier = Math.max(finalAmplifier, existing.getAmplifier());
+            boolean infinite = duration == net.minecraft.world.effect.MobEffectInstance.INFINITE_DURATION
+                    || existing.getDuration() == net.minecraft.world.effect.MobEffectInstance.INFINITE_DURATION;
+            finalDuration = infinite
+                    ? net.minecraft.world.effect.MobEffectInstance.INFINITE_DURATION
+                    : Math.max(finalDuration, existing.getDuration());
+
+            boolean strongEnough = existing.getAmplifier() == finalAmplifier
+                    && (infinite ? existing.getDuration()
+                            == net.minecraft.world.effect.MobEffectInstance.INFINITE_DURATION
+                            : existing.getDuration() >= finalDuration);
+            if (strongEnough) return;
+
+            // 先摘掉旧等级的属性修饰符，再按新实例重新添加：原版 onEffectAdded 只负责「加」，
+            // 不先移除会在修改等级时触发 AttributeInstance 的「Modifier is already applied」。
+            effect.removeAttributeModifiers(receiver, receiver.getAttributes(), existing.getAmplifier());
+        }
+
+        net.minecraft.world.effect.MobEffectInstance instance =
+                new net.minecraft.world.effect.MobEffectInstance(effect, finalDuration, finalAmplifier);
+        active.put(effect, instance);
+        // 直接调用 protected 的原版结算入口：应用属性修饰符 + 标记 effectsDirty，
+        // 不经过 canBeAffected / MobEffectEvent.Added。
+        ((LivingEntityAccessor) receiver).infinitestats$onEffectAdded(instance, applier);
+    }
+
     /** 「额外打击」的次数兜底上限（配置缺失时使用）。 */
     public static final int MAX_EXTRA_STRIKES = 8;
 

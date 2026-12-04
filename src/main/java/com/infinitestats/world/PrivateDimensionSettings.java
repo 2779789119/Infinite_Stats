@@ -1,8 +1,18 @@
 package com.infinitestats.world;
 
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * 私人维度的设置项，保存在主世界的 {@code data/infinitestats_private_settings.dat} 里，跟着存档走。
@@ -35,6 +45,8 @@ public final class PrivateDimensionSettings extends SavedData {
     private boolean hunger = true;
     private boolean allowFlight = true;
     private boolean forceLoading = true;
+    /** 禁止生成表：实体 ID 字符串，见 {@link PrivateDimensionState#bannedSpawns}。 */
+    private final Set<String> bannedSpawns = new HashSet<>();
 
     public PrivateDimensionSettings() {
     }
@@ -51,6 +63,7 @@ public final class PrivateDimensionSettings extends SavedData {
         this.hunger = readBool(tag, "hunger", true);
         this.allowFlight = readBool(tag, "allowFlight", true);
         this.forceLoading = readBool(tag, "forceLoading", true);
+        this.bannedSpawns.addAll(PrivateDimensionState.sanitizeBanned(readStringList(tag, "bannedSpawns")));
     }
 
     /** 取得当前服务器的那一份（第一次访问时从存档读并同步到 {@link PrivateDimensionState}）。 */
@@ -77,12 +90,22 @@ public final class PrivateDimensionSettings extends SavedData {
         return tag.contains(key) ? tag.getBoolean(key) : fallback;
     }
 
+    private static List<String> readStringList(CompoundTag tag, String key) {
+        ListTag list = tag.getList(key, Tag.TAG_STRING);
+        if (list.isEmpty()) return List.of();
+        List<String> out = new ArrayList<>(list.size());
+        for (int i = 0; i < list.size(); i++) {
+            out.add(list.getString(i));
+        }
+        return out;
+    }
+
     /** 把这份设置写进全局生效状态。 */
     public void applyToState() {
         PrivateDimensionState.apply(monsterSpawning, creatureSpawning,
                 fixedTime, fixedTimeValue, weatherMode,
                 allowExplosion, explosionBreaksBlocks, fireSpread, hunger,
-                allowFlight, forceLoading);
+                allowFlight, forceLoading, bannedSpawns);
     }
 
     /**
@@ -93,9 +116,11 @@ public final class PrivateDimensionSettings extends SavedData {
                           boolean fixedTimeOn, int fixedTimeValue, int weather,
                           boolean explosion, boolean breaksBlocks,
                           boolean fire, boolean hungerOn,
-                          boolean flight, boolean forceLoad) {
+                          boolean flight, boolean forceLoad,
+                          Collection<String> bannedIn) {
         int time = PrivateDimensionState.clampTime(fixedTimeValue);
         int weatherModeValue = PrivateDimensionState.clampWeather(weather);
+        Set<String> banned = PrivateDimensionState.sanitizeBanned(bannedIn);
         boolean changed = monster != monsterSpawning
                 || creature != creatureSpawning
                 || fixedTimeOn != fixedTime
@@ -106,7 +131,8 @@ public final class PrivateDimensionSettings extends SavedData {
                 || fire != fireSpread
                 || hungerOn != hunger
                 || flight != allowFlight
-                || forceLoad != forceLoading;
+                || forceLoad != forceLoading
+                || !banned.equals(bannedSpawns);
         if (!changed) return false;
 
         this.monsterSpawning = monster;
@@ -120,6 +146,8 @@ public final class PrivateDimensionSettings extends SavedData {
         this.hunger = hungerOn;
         this.allowFlight = flight;
         this.forceLoading = forceLoad;
+        this.bannedSpawns.clear();
+        this.bannedSpawns.addAll(banned);
         setDirty();
         applyToState();
         return true;
@@ -171,6 +199,11 @@ public final class PrivateDimensionSettings extends SavedData {
         return forceLoading;
     }
 
+    /** 禁止生成表（只读视图，供界面 / 同步包读取）。 */
+    public Set<String> bannedSpawns() {
+        return Collections.unmodifiableSet(bannedSpawns);
+    }
+
     @Override
     public CompoundTag save(CompoundTag tag) {
         tag.putBoolean("monsterSpawning", monsterSpawning);
@@ -184,6 +217,11 @@ public final class PrivateDimensionSettings extends SavedData {
         tag.putBoolean("hunger", hunger);
         tag.putBoolean("allowFlight", allowFlight);
         tag.putBoolean("forceLoading", forceLoading);
+        ListTag banned = new ListTag();
+        for (String id : bannedSpawns) {
+            banned.add(StringTag.valueOf(id));
+        }
+        tag.put("bannedSpawns", banned);
         return tag;
     }
 }

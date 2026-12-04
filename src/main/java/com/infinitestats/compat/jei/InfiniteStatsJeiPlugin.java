@@ -27,6 +27,48 @@ public class InfiniteStatsJeiPlugin implements IModPlugin {
                 new PortableCraftingRecipeTransferHandler(
                         registration.getTransferHelper()),
                 RecipeTypes.CRAFTING);
+
+        // 原版各面板：JEI 按「具体菜单类 + 配方类型」精确查表，同键注册即替换自带的处理器，
+        // 之后「+」就会走我们的「物品栏 → 无尽背包」扣料逻辑。
+        mezz.jei.api.recipe.transfer.IRecipeTransferHandlerHelper helper =
+                registration.getTransferHelper();
+
+        registration.addRecipeTransferHandler(new BagTransferHandler<>(
+                        net.minecraft.world.inventory.CraftingMenu.class,
+                        net.minecraft.world.inventory.MenuType.CRAFTING,
+                        RecipeTypes.CRAFTING, helper),
+                RecipeTypes.CRAFTING);
+
+        // 玩家物品栏的 2×2：这个菜单没有 MenuType，处理器必须回报空 Optional 才会被 JEI 选中
+        registration.addRecipeTransferHandler(new BagTransferHandler<>(
+                        net.minecraft.world.inventory.InventoryMenu.class,
+                        null,
+                        RecipeTypes.CRAFTING, helper),
+                RecipeTypes.CRAFTING);
+
+        registration.addRecipeTransferHandler(new BagTransferHandler<>(
+                        net.minecraft.world.inventory.FurnaceMenu.class,
+                        net.minecraft.world.inventory.MenuType.FURNACE,
+                        RecipeTypes.SMELTING, helper),
+                RecipeTypes.SMELTING);
+
+        registration.addRecipeTransferHandler(new BagTransferHandler<>(
+                        net.minecraft.world.inventory.BlastFurnaceMenu.class,
+                        net.minecraft.world.inventory.MenuType.BLAST_FURNACE,
+                        RecipeTypes.BLASTING, helper),
+                RecipeTypes.BLASTING);
+
+        registration.addRecipeTransferHandler(new BagTransferHandler<>(
+                        net.minecraft.world.inventory.SmokerMenu.class,
+                        net.minecraft.world.inventory.MenuType.SMOKER,
+                        RecipeTypes.SMOKING, helper),
+                RecipeTypes.SMOKING);
+
+        registration.addRecipeTransferHandler(new BagTransferHandler<>(
+                        net.minecraft.world.inventory.StonecutterMenu.class,
+                        net.minecraft.world.inventory.MenuType.STONECUTTER,
+                        RecipeTypes.STONECUTTING, helper),
+                RecipeTypes.STONECUTTING);
     }
 
     /**

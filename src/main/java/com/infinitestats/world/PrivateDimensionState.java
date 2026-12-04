@@ -1,6 +1,11 @@
 package com.infinitestats.world;
 
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
+
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * 私人维度「当前生效」的规则开关 —— 服务端与客户端共用同一份静态值。
@@ -46,6 +51,16 @@ public final class PrivateDimensionState {
     public static volatile boolean allowFlight = true;
     /** 是否把私人维度里玩家锚点周围的区块强加载。 */
     public static volatile boolean forceLoading = true;
+    /**
+     * 禁止生成表：这些实体 ID 不会在私人维度里生成。
+     * <p>
+     * 空集合时生成检查完全不做字符串拼接，等于零开销；界面与存档都按 ID 字符串保存，
+     * 解析 / 校验只发生在写入时，热路径只做一次 {@code contains}。
+     */
+    public static volatile Set<String> bannedSpawns = Set.of();
+
+    /** 黑名单条目上限：足够列出整个整合包的生物，又不至于让同步包无限大。 */
+    public static final int MAX_BANNED_SPAWNS = 1024;
 
     private PrivateDimensionState() {}
 
@@ -54,7 +69,8 @@ public final class PrivateDimensionState {
                              boolean fixedTimeOn, int fixedTimeValue, int weather,
                              boolean explosion, boolean breaksBlocks,
                              boolean fire, boolean hungerOn,
-                             boolean flight, boolean forceLoad) {
+                             boolean flight, boolean forceLoad,
+                             Collection<String> bannedSpawnsIn) {
         monsterSpawning = monster;
         creatureSpawning = creature;
         fixedTime = fixedTimeOn;
@@ -66,11 +82,35 @@ public final class PrivateDimensionState {
         hunger = hungerOn;
         allowFlight = flight;
         forceLoading = forceLoad;
+        bannedSpawns = sanitizeBanned(bannedSpawnsIn);
     }
 
     /** 断开世界 / 换存档时恢复默认，避免把上一个存档的规则带到下一个。 */
     public static void reset() {
-        apply(true, true, false, 6000, WEATHER_FOLLOW, true, true, true, true, true, true);
+        apply(true, true, false, 6000, WEATHER_FOLLOW, true, true, true, true, true, true, Set.of());
+    }
+
+    /**
+     * 清理客户端 / 存档送来的黑名单：丢掉无法解析的 ID、超长 ID，并限制总条数。
+     * 只保留合法 {@link ResourceLocation}，避免服务端拿脏数据反复比字符串。
+     */
+    public static Set<String> sanitizeBanned(Collection<String> raw) {
+        if (raw == null || raw.isEmpty()) return Set.of();
+        Set<String> out = new HashSet<>(Math.min(raw.size(), MAX_BANNED_SPAWNS));
+        for (String id : raw) {
+            if (out.size() >= MAX_BANNED_SPAWNS) break;
+            if (id == null) continue;
+            String trimmed = id.trim();
+            if (trimmed.isEmpty() || trimmed.length() > 128) continue;
+            if (ResourceLocation.tryParse(trimmed) == null) continue;
+            out.add(trimmed);
+        }
+        return out.isEmpty() ? Set.of() : Set.copyOf(out);
+    }
+
+    /** 这个实体是否被禁止在私人维度生成（热路径：空表时只判断一次集合是否为空）。 */
+    public static boolean isSpawnBanned(ResourceLocation id) {
+        return id != null && !bannedSpawns.isEmpty() && bannedSpawns.contains(id.toString());
     }
 
     public static int clampTime(int value) {
@@ -92,6 +132,7 @@ public final class PrivateDimensionState {
      */
     public static boolean rulesChanged() {
         return !monsterSpawning || !creatureSpawning || !allowExplosion
-                || !explosionBreaksBlocks || !fireSpread || !hunger;
+                || !explosionBreaksBlocks || !fireSpread || !hunger
+                || !bannedSpawns.isEmpty();
     }
 }

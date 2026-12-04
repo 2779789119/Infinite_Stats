@@ -176,6 +176,7 @@ public class StatsScreen extends PanelScreen {
         icon("repulsion", Items.SLIME_BALL);
         icon("infinite_arrows", Items.SPECTRAL_ARROW);
         icon("extra_strike", Items.STONE_SWORD);
+        icon("attack_effect", Items.LINGERING_POTION);
         icon("infinite_ammo", Items.CROSSBOW);
         icon("no_heat", Items.BLUE_ICE);
         icon("no_recoil", Items.HEAVY_WEIGHTED_PRESSURE_PLATE);
@@ -839,6 +840,10 @@ public class StatsScreen extends PanelScreen {
         addNav(labels, actions, "filter", null,
                 Component.translatable("gui.infinitestats.nav.filter"),
                 this::openDebuffFilter);
+        // 攻击附带效果：选攻击命中时施加哪些效果（未开启 attack_effect 开关时仍可先配好）
+        addNav(labels, actions, null, "attack_effect",
+                Component.translatable("gui.infinitestats.nav.attack_effect"),
+                () -> { if (minecraft != null) minecraft.setScreen(new AttackEffectScreen()); });
         addNav(labels, actions, "achievements", null,
                 Component.translatable("gui.infinitestats.nav.achievement"),
                 () -> { if (minecraft != null) minecraft.setScreen(new AchievementManagerScreen()); });

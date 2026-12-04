@@ -24,7 +24,7 @@ import org.lwjgl.glfw.GLFW;
 public class PrivateDimensionSettingsScreen extends PanelScreen {
 
     private static final int W = 420;
-    private static final int H = 400;
+    private static final int H = 430;
 
     private static final int ROW_Y0 = 38;
     private static final int ROW_H = 26;
@@ -46,7 +46,8 @@ public class PrivateDimensionSettingsScreen extends PanelScreen {
             "gui.infinitestats.pd_fire",
             "gui.infinitestats.pd_hunger",
             "gui.infinitestats.pd_flight",
-            "gui.infinitestats.pd_force_load"
+            "gui.infinitestats.pd_force_load",
+            "gui.infinitestats.pd_spawn_ban"
     };
 
     private static final int BG_PANEL = 0xE81A1A2E;
@@ -69,6 +70,7 @@ public class PrivateDimensionSettingsScreen extends PanelScreen {
     private Button hungerBtn;
     private Button flightBtn;
     private Button forceLoadBtn;
+    private Button spawnBanBtn;
 
     /** 上次刷新时的状态签名，见 {@link #signature()}。 */
     private int lastSignature = -1;
@@ -95,68 +97,68 @@ public class PrivateDimensionSettingsScreen extends PanelScreen {
         // 第 1 行：敌对生物
         monsterBtn = addRenderableWidget(Button.builder(Component.empty(), b -> {
             PrivateDimensionState.monsterSpawning = !PrivateDimensionState.monsterSpawning;
-            pushSettings();
+            pushAll();
             refresh();
         }).bounds(leftPos + RIGHT - TOGGLE_W, rowY(0), TOGGLE_W, CTRL_H).build());
 
         // 第 2 行：被动生物
         creatureBtn = addRenderableWidget(Button.builder(Component.empty(), b -> {
             PrivateDimensionState.creatureSpawning = !PrivateDimensionState.creatureSpawning;
-            pushSettings();
+            pushAll();
             refresh();
         }).bounds(leftPos + RIGHT - TOGGLE_W, rowY(1), TOGGLE_W, CTRL_H).build());
 
         // 第 3 行：固定时间开关
         fixedTimeBtn = addRenderableWidget(Button.builder(Component.empty(), b -> {
             PrivateDimensionState.fixedTime = !PrivateDimensionState.fixedTime;
-            pushSettings();
+            pushAll();
             refresh();
         }).bounds(leftPos + RIGHT - TOGGLE_W, rowY(2), TOGGLE_W, CTRL_H).build());
 
         // 第 4 行：时间 - / +（每小时一格）
         timeMinusBtn = addRenderableWidget(Button.builder(Component.literal("-"), b -> {
             PrivateDimensionState.fixedDayTime = (PrivateDimensionState.fixedDayTime + 23000L) % 24000L;
-            pushSettings();
+            pushAll();
             refresh();
         }).bounds(leftPos + RIGHT - 160, rowY(3), 24, CTRL_H).build());
         timePlusBtn = addRenderableWidget(Button.builder(Component.literal("+"), b -> {
             PrivateDimensionState.fixedDayTime = (PrivateDimensionState.fixedDayTime + 1000L) % 24000L;
-            pushSettings();
+            pushAll();
             refresh();
         }).bounds(leftPos + RIGHT - 24, rowY(3), 24, CTRL_H).build());
 
         // 第 5 行：天气（跟随主世界 → 晴 → 雨 → 雷暴 循环）
         weatherBtn = addRenderableWidget(Button.builder(Component.empty(), b -> {
             PrivateDimensionState.weatherMode = (PrivateDimensionState.weatherMode + 1) % 4;
-            pushSettings();
+            pushAll();
             refresh();
         }).bounds(leftPos + RIGHT - 160, rowY(4), 160, CTRL_H).build());
 
         // 第 6 行：允许爆炸
         explosionBtn = addRenderableWidget(Button.builder(Component.empty(), b -> {
             PrivateDimensionState.allowExplosion = !PrivateDimensionState.allowExplosion;
-            pushSettings();
+            pushAll();
             refresh();
         }).bounds(leftPos + RIGHT - TOGGLE_W, rowY(5), TOGGLE_W, CTRL_H).build());
 
         // 第 7 行：爆炸破坏地形
         breaksBlocksBtn = addRenderableWidget(Button.builder(Component.empty(), b -> {
             PrivateDimensionState.explosionBreaksBlocks = !PrivateDimensionState.explosionBreaksBlocks;
-            pushSettings();
+            pushAll();
             refresh();
         }).bounds(leftPos + RIGHT - TOGGLE_W, rowY(6), TOGGLE_W, CTRL_H).build());
 
         // 第 8 行：火焰蔓延
         fireBtn = addRenderableWidget(Button.builder(Component.empty(), b -> {
             PrivateDimensionState.fireSpread = !PrivateDimensionState.fireSpread;
-            pushSettings();
+            pushAll();
             refresh();
         }).bounds(leftPos + RIGHT - TOGGLE_W, rowY(7), TOGGLE_W, CTRL_H).build());
 
         // 第 9 行：饥饿消耗
         hungerBtn = addRenderableWidget(Button.builder(Component.empty(), b -> {
             PrivateDimensionState.hunger = !PrivateDimensionState.hunger;
-            pushSettings();
+            pushAll();
             refresh();
         }).bounds(leftPos + RIGHT - TOGGLE_W, rowY(8), TOGGLE_W, CTRL_H).build());
 
@@ -164,16 +166,23 @@ public class PrivateDimensionSettingsScreen extends PanelScreen {
         flightBtn = addRenderableWidget(Button.builder(Component.empty(), b -> {
             PrivateDimensionState.allowFlight = !PrivateDimensionState.allowFlight;
             // 关掉飞行时如果正在飞，服务端会在下一 tick 把人放下来
-            pushSettings();
+            pushAll();
             refresh();
         }).bounds(leftPos + RIGHT - TOGGLE_W, rowY(9), TOGGLE_W, CTRL_H).build());
 
         // 第 11 行：强加载
         forceLoadBtn = addRenderableWidget(Button.builder(Component.empty(), b -> {
             PrivateDimensionState.forceLoading = !PrivateDimensionState.forceLoading;
-            pushSettings();
+            pushAll();
             refresh();
         }).bounds(leftPos + RIGHT - TOGGLE_W, rowY(10), TOGGLE_W, CTRL_H).build());
+
+        // 第 12 行：禁止生成表（点开逐项勾选）
+        spawnBanBtn = addRenderableWidget(Button.builder(Component.empty(), b -> {
+            if (minecraft != null) {
+                minecraft.setScreen(new PrivateDimensionSpawnBanScreen(this));
+            }
+        }).bounds(leftPos + RIGHT - 160, rowY(11), 160, CTRL_H).build());
 
         addRenderableWidget(Button.builder(Component.translatable("button.infinitestats.pd_done"),
                 b -> onClose()).bounds(leftPos + W / 2 - 60, topPos + H - 60, 120, CTRL_H).build());
@@ -194,7 +203,7 @@ public class PrivateDimensionSettingsScreen extends PanelScreen {
         }
     }
 
-    /** 把 11 项设置压进一个 int，用来判断「有没有必要刷新界面」。 */
+    /** 把全部设置（含禁止生成表的条目数）压进一个 int，用来判断「有没有必要刷新界面」。 */
     private static int signature() {
         return (PrivateDimensionState.monsterSpawning ? 1 : 0)
                 | (PrivateDimensionState.creatureSpawning ? 2 : 0)
@@ -206,11 +215,22 @@ public class PrivateDimensionSettingsScreen extends PanelScreen {
                 | (PrivateDimensionState.weatherMode << 7)
                 | ((int) (PrivateDimensionState.fixedDayTime / 1000L) << 10)
                 | (PrivateDimensionState.allowFlight ? 1 << 15 : 0)
-                | (PrivateDimensionState.forceLoading ? 1 << 16 : 0);
+                | (PrivateDimensionState.forceLoading ? 1 << 16 : 0)
+                | (PrivateDimensionState.bannedSpawns.size() << 17);
     }
 
     /** 把本地这份设置发给服务端（服务端保存后会把权威值广播回来）。 */
-    private void pushSettings() {
+    static void pushAll() {
+        pushAll(PrivateDimensionState.bannedSpawns);
+    }
+
+    /**
+     * 整份设置发包，附上指定的禁止生成表。
+     * <p>
+     * 「禁止生成表」界面改的是它自己那份勾选（还没写进 {@link PrivateDimensionState}），
+     * 所以必须把新集合一起传进来，而不是读全局状态。
+     */
+    static void pushAll(java.util.Collection<String> bannedSpawns) {
         NetworkHandler.CHANNEL.sendToServer(new UpdatePrivateDimensionSettingsPacket(
                 PrivateDimensionState.monsterSpawning,
                 PrivateDimensionState.creatureSpawning,
@@ -222,7 +242,8 @@ public class PrivateDimensionSettingsScreen extends PanelScreen {
                 PrivateDimensionState.fireSpread,
                 PrivateDimensionState.hunger,
                 PrivateDimensionState.allowFlight,
-                PrivateDimensionState.forceLoading));
+                PrivateDimensionState.forceLoading,
+                new java.util.ArrayList<>(bannedSpawns)));
     }
 
     /** 按当前状态刷新所有按钮的文字与可用性（本地改完立即调一次）。 */
@@ -247,6 +268,10 @@ public class PrivateDimensionSettingsScreen extends PanelScreen {
         hungerBtn.setMessage(onOff(PrivateDimensionState.hunger));
         flightBtn.setMessage(onOff(PrivateDimensionState.allowFlight));
         forceLoadBtn.setMessage(onOff(PrivateDimensionState.forceLoading));
+        if (spawnBanBtn != null) {
+            spawnBanBtn.setMessage(Component.translatable("gui.infinitestats.pd_spawn_ban.count",
+                    PrivateDimensionState.bannedSpawns.size()));
+        }
         lastSignature = signature();
     }
 

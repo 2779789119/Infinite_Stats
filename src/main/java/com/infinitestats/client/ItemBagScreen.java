@@ -1,6 +1,7 @@
 package com.infinitestats.client;
 
 import com.infinitestats.bag.ItemBagProvider;
+import com.infinitestats.compat.emi.EmiBridge;
 import com.infinitestats.compat.jei.JeiBridge;
 import com.infinitestats.network.NetworkHandler;
 import com.infinitestats.stats.PlayerStats;
@@ -1001,9 +1002,17 @@ public final class ItemBagScreen extends PanelScreen
                 int invSlot = invSlotAt(lastMouseX, lastMouseY);
                 if (invSlot >= 0) hovered = invStack(invSlot);
             }
-            if (!hovered.isEmpty() && JeiBridge.available()) {
-                JeiBridge.show(hovered, keyCode == GLFW.GLFW_KEY_U);
-                return true;
+            // JEI 优先，没装 JEI 就交给 EMI —— 两边都是「R 配方 / U 用途」
+            if (!hovered.isEmpty()) {
+                boolean uses = keyCode == GLFW.GLFW_KEY_U;
+                if (JeiBridge.available()) {
+                    JeiBridge.show(hovered, uses);
+                    return true;
+                }
+                if (EmiBridge.available()) {
+                    EmiBridge.show(hovered, uses);
+                    return true;
+                }
             }
         }
         return super.keyPressed(keyCode, scanCode, modifiers);
@@ -1164,7 +1173,7 @@ public final class ItemBagScreen extends PanelScreen
         lines.add(Component.translatable(fromInventory
                 ? "screen.infinitestats.bag.tip_store"
                 : "screen.infinitestats.bag.tip_click").withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
-        if (JeiBridge.available()) {
+        if (JeiBridge.available() || EmiBridge.available()) {
             lines.add(Component.translatable("screen.infinitestats.bag.jei_hint")
                     .withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
         }

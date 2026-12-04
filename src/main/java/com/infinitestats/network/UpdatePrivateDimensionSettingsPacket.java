@@ -7,6 +7,8 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.network.NetworkEvent;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Supplier;
 
 /**
@@ -28,12 +30,15 @@ public final class UpdatePrivateDimensionSettingsPacket {
     private final boolean hunger;
     private final boolean allowFlight;
     private final boolean forceLoading;
+    /** 禁止生成表的实体 ID。 */
+    private final List<String> bannedSpawns;
 
     public UpdatePrivateDimensionSettingsPacket(boolean monsterSpawning, boolean creatureSpawning,
                                                 boolean fixedTime, int fixedTimeValue, int weatherMode,
                                                 boolean allowExplosion, boolean explosionBreaksBlocks,
                                                 boolean fireSpread, boolean hunger,
-                                                boolean allowFlight, boolean forceLoading) {
+                                                boolean allowFlight, boolean forceLoading,
+                                                List<String> bannedSpawns) {
         this.monsterSpawning = monsterSpawning;
         this.creatureSpawning = creatureSpawning;
         this.fixedTime = fixedTime;
@@ -45,6 +50,7 @@ public final class UpdatePrivateDimensionSettingsPacket {
         this.hunger = hunger;
         this.allowFlight = allowFlight;
         this.forceLoading = forceLoading;
+        this.bannedSpawns = bannedSpawns;
     }
 
     public static void encode(UpdatePrivateDimensionSettingsPacket msg, FriendlyByteBuf buf) {
@@ -59,6 +65,7 @@ public final class UpdatePrivateDimensionSettingsPacket {
         buf.writeBoolean(msg.hunger);
         buf.writeBoolean(msg.allowFlight);
         buf.writeBoolean(msg.forceLoading);
+        buf.writeCollection(msg.bannedSpawns, (b, id) -> b.writeUtf(id));
     }
 
     public static UpdatePrivateDimensionSettingsPacket decode(FriendlyByteBuf buf) {
@@ -66,7 +73,8 @@ public final class UpdatePrivateDimensionSettingsPacket {
                 buf.readBoolean(), buf.readBoolean(), buf.readBoolean(),
                 buf.readVarInt(), buf.readVarInt(),
                 buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readBoolean(),
-                buf.readBoolean(), buf.readBoolean());
+                buf.readBoolean(), buf.readBoolean(),
+                buf.readCollection(ArrayList::new, FriendlyByteBuf::readUtf));
     }
 
     public static void handle(UpdatePrivateDimensionSettingsPacket msg, Supplier<NetworkEvent.Context> ctx) {
@@ -82,7 +90,7 @@ public final class UpdatePrivateDimensionSettingsPacket {
             settings.update(msg.monsterSpawning, msg.creatureSpawning,
                     msg.fixedTime, msg.fixedTimeValue, msg.weatherMode,
                     msg.allowExplosion, msg.explosionBreaksBlocks, msg.fireSpread, msg.hunger,
-                    msg.allowFlight, msg.forceLoading);
+                    msg.allowFlight, msg.forceLoading, msg.bannedSpawns);
 
             // 强加载是「实打实去 setChunkForced」的，开关一变就得立刻补 / 撤
             if (wasForceLoading != settings.forceLoading()) {

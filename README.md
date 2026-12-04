@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | **Mod ID** | `infinitestats` |
-| **当前版本** | 1.85.2 |
+| **当前版本** | 2.8.1 |
 | **运行环境** | Minecraft `1.20.1` / Forge `47.3.0` 或更高 |
 | **前置模组** | 无 |
 | **联机** | 支持单人 / 多人服务器 |
@@ -22,7 +22,7 @@
 3. 按 **`P`** 打开属性面板，点击属性右侧的 `+` 加点
 4. 随时可以重置，点数**全额退还**
 
-属性分为 **攻击 / 防御 / 机动 / 功能** 四大类，共 **111 个**。安装其它模组后，它们注册的属性会自动收入「外部属性」分类，同样可以加点。
+属性分为 **攻击 / 防御 / 机动 / 功能** 四大类，共 **114 个**。安装其它模组后，它们注册的属性会自动收入「外部属性」分类，同样可以加点。
 
 等级**没有上限**，可以放心分配。
 
@@ -133,11 +133,14 @@
   删除 / 清空 / 重置 / 传送 / 切天气等破坏性操作统一为「2.5 秒内再点一次确认」，
   不弹窗、不暂停、不打断连续操作
 - **一键操作**：随身工具「全部解锁 / 全部关闭」、生物面板开关页「全开 / 全关」
-- **功能开关**：111 条属性可逐条关闭（每个玩家独立），关闭后从面板隐藏，对应功能入口一并消失
+- **功能开关**：114 条属性可逐条关闭（每个玩家独立），关闭后从面板隐藏，对应功能入口一并消失
 - **效果过滤**：黑名单模式「拦截勾选的效果」（需开启 `debuff_immunity` 开关），白名单模式「保护勾选的效果」——
   自然结束前不会被任何外力清除（其它模组、牛奶桶、`/effect clear`、本模组的清效果逻辑都算外力）。
   名单条目支持 `minecraft:poison`、`somemod:*`（整个模组的全部效果）、`#forge:effect_tag`（效果标签）、`*`（全部效果），
   通配与标签会在列表里显示「覆盖 N 个效果」，拼错一眼可见
+- **攻击附带效果**：开启 `attack_effect` 开关后，攻击命中时把勾选的效果施加给目标或自己；
+  持续时长（3 秒 ~ 永久）与等级（I ~ X）在「攻击效果」界面统一设置，支持按增益 / 中性 / 负面筛选与搜索；
+  施加时强制写入，无视其它模组的效果免疫 / 拦截
 
 ---
 
@@ -152,6 +155,8 @@
 | `U` | 打开成就管理器 |
 | `Y` | 打开传送点面板 |
 | `G` | 打开随身工具面板 |
+| `B` | 打开无尽背包 |
+| `空格`（按住） | 滑翔时鞘翅加速 |
 
 > 以上均可在「设置 → 按键绑定 → 无限加点」中修改。
 
@@ -285,21 +290,21 @@
 - `assets/infinitestats/textures/gui/rs_grid.png`、`rs_icons.png`：来自 **Refined Storage**（MIT License，
   © Refined Mods），用于复刻其存储终端界面的外观；仅作界面贴图，不含任何 RS 代码逻辑。
 
-## 🧬 内置属性一览（共 111 个）
+## 🧬 内置属性一览（共 114 个）
 
 > 标 **[开关]** 的为功能型开关，激活后即时生效，可随时开启 / 关闭。
 
-### ⚔️ 攻击（21）
+### ⚔️ 攻击（22）
 
-`attack_damage` 攻击伤害 · `attack_speed` 攻击速度 · `crit_chance` 暴击率 · `crit_damage` 暴击伤害 · `armor_penetration` 护甲穿透 · `knockback_power` 击退力度 · `projectile_damage` 远程伤害 · `life_steal` 生命偷取 · `life_steal_aoe` 范围吸血 · `damage_reflection` 反伤 · `execute` 处决 · `true_damage` 真实伤害 · `reduce_max_health` 削弱最大生命 · `scope_attack` 范围攻击 · `repulsion` 斥力 · `infinite_arrows` **[开关]** 无限弓箭（弓 / 弩） · `infinite_ammo` **[开关]** 无限子弹 · `no_heat` **[开关]** 零热量 · `no_recoil` **[开关]** 无后坐力 · `multi_shot` 多重射击 · `extra_strike` 额外打击
+`attack_damage` 攻击伤害 · `attack_speed` 攻击速度 · `crit_chance` 暴击率 · `crit_damage` 暴击伤害 · `armor_penetration` 护甲穿透 · `knockback_power` 击退力度 · `projectile_damage` 远程伤害 · `life_steal` 生命偷取 · `life_steal_aoe` 范围吸血 · `damage_reflection` 反伤 · `execute` 处决 · `true_damage` 真实伤害 · `reduce_max_health` 削弱最大生命 · `scope_attack` 范围攻击 · `repulsion` 斥力 · `infinite_arrows` **[开关]** 无限弓箭（弓 / 弩） · `infinite_ammo` **[开关]** 无限子弹 · `no_heat` **[开关]** 零热量 · `no_recoil` **[开关]** 无后坐力 · `multi_shot` 多重射击 · `extra_strike` 额外打击 · `attack_effect` **[开关]** 攻击附带效果
 
 ### 🛡️ 防御（17，含 1 隐藏）
 
 `max_health` 最大生命 · `armor` 护甲 · `armor_toughness` 盔甲韧性 · `health_regen` 生命恢复 · `damage_reduction` 伤害减免 · `knockback_resist` 击退抗性 · `fall_resist` 摔落抗性 · `block_chance` 格挡几率 · `dodge_chance` 闪避几率 · `absorption_shield` 吸收护盾 · `auto_revive` 自动复活 · `fire_immunity` **[开关]** 火焰免疫 · `projectile_immunity` **[开关]** 弹射物免疫 · `explosion_immunity` **[开关]** 爆炸免疫 · `suffocation_immunity` **[开关]** 窒息免疫 · `debuff_immunity` **[开关]** 效果过滤 · `invincibility`（隐藏）无敌
 
-### 🏃 机动（10）
+### 🏃 机动（12）
 
-`movement_speed` 移动速度 · `swim_speed` 游泳速度 · `jump_height` 跳跃高度 · `multi_jump` N 段跳 · `step_height` 抬腿高度 · `auto_step` **[开关]** 自动抬腿 · `fly_speed` 飞行速度 · `fly` **[开关]** 飞行 · `climb_speed` 爬梯加速 · `no_fall_damage` **[开关]** 免摔落伤害
+`movement_speed` 移动速度 · `swim_speed` 游泳速度 · `jump_height` 跳跃高度 · `multi_jump` N 段跳 · `step_height` 抬腿高度 · `auto_step` **[开关]** 自动抬腿 · `fly_speed` 飞行速度 · `fly` **[开关]** 飞行 · `elytra_boost` **[开关]** 鞘翅加速 · `elytra_speed` 鞘翅速度 · `climb_speed` 爬梯加速 · `no_fall_damage` **[开关]** 免摔落伤害
 
 ### 🧰 功能（55 + 11 个随身工具）
 
@@ -350,7 +355,7 @@
 
 ## 🔍 拼音搜索
 
-属性面板 / 效果过滤器 / 物品编辑器 / 物品选择 / 入库过滤 / 连锁挖掘名单 /
+属性面板 / 效果过滤器 / 攻击效果 / 物品编辑器 / 物品选择 / 入库过滤 / 连锁挖掘名单 /
 成就管理器 / 传送点 / 生物面板的搜索框均支持拼音，例如 `zsj` → 钻石剑、`tiezh` → 铁砧。
 
 - 名单类搜索框（自动入库 / 连锁挖掘）额外支持 `@模组名`，例如 `@create` 只看机械动力的方块与物品。

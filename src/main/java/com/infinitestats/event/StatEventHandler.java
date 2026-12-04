@@ -1300,6 +1300,17 @@ public final class StatEventHandler {
             }
         }
 
+        // 攻击附带效果（目标 / 自己，名单见「攻击效果」界面）。
+        // 刻意放在攻击分支之外：近战带「真实伤害」时真伤走 setHealth、主伤害会打上
+        // MELEE_TRUE_DAMAGE_DONE 标记并跳过整个攻击分支 —— 效果若写在分支里，
+        // 带真伤的近战就永远不会触发。这里只排除本模组的直接伤害（额外打击 / 范围攻击 /
+        // 真伤兜底 hurt），保证每次真正命中的主伤害只施加一次。
+        if (!mainDamageDenied && player != null
+                && !AttackHandler.isDirectDamageSource(event.getSource())) {
+            player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats ->
+                    AttackHandler.applyAttackEffects(player, stats, event.getEntity()));
+        }
+
         // 玩家受伤：这里只做数值减免。命中判定（虚空脱困 / 复活无敌 / 无敌 / 免疫 / 闪避 / 格挡）
         // 已上移到 onLivingAttack —— 在那里 cancel 等于「这一击没打中」，与第三方在伤害事件上的
         // 取消彻底分开，真伤才不会被别家的取消一并吞掉。

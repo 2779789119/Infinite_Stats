@@ -5,6 +5,8 @@ import com.infinitestats.world.PrivateDimensionState;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraftforge.network.NetworkEvent;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Supplier;
 
 /**
@@ -26,12 +28,15 @@ public final class SyncPrivateDimensionSettingsPacket {
     private final boolean hunger;
     private final boolean allowFlight;
     private final boolean forceLoading;
+    /** 禁止生成表的实体 ID。 */
+    private final List<String> bannedSpawns;
 
     public SyncPrivateDimensionSettingsPacket(boolean monsterSpawning, boolean creatureSpawning,
                                               boolean fixedTime, int fixedTimeValue, int weatherMode,
                                               boolean allowExplosion, boolean explosionBreaksBlocks,
                                               boolean fireSpread, boolean hunger,
-                                              boolean allowFlight, boolean forceLoading) {
+                                              boolean allowFlight, boolean forceLoading,
+                                              List<String> bannedSpawns) {
         this.monsterSpawning = monsterSpawning;
         this.creatureSpawning = creatureSpawning;
         this.fixedTime = fixedTime;
@@ -43,6 +48,7 @@ public final class SyncPrivateDimensionSettingsPacket {
         this.hunger = hunger;
         this.allowFlight = allowFlight;
         this.forceLoading = forceLoading;
+        this.bannedSpawns = bannedSpawns;
     }
 
     /** 从服务端那份设置打包。 */
@@ -52,7 +58,8 @@ public final class SyncPrivateDimensionSettingsPacket {
                 settings.fixedTime(), settings.fixedTimeValue(), settings.weatherMode(),
                 settings.allowExplosion(), settings.explosionBreaksBlocks(),
                 settings.fireSpread(), settings.hunger(),
-                settings.allowFlight(), settings.forceLoading());
+                settings.allowFlight(), settings.forceLoading(),
+                new ArrayList<>(settings.bannedSpawns()));
     }
 
     public static void encode(SyncPrivateDimensionSettingsPacket msg, FriendlyByteBuf buf) {
@@ -67,6 +74,7 @@ public final class SyncPrivateDimensionSettingsPacket {
         buf.writeBoolean(msg.hunger);
         buf.writeBoolean(msg.allowFlight);
         buf.writeBoolean(msg.forceLoading);
+        buf.writeCollection(msg.bannedSpawns, (b, id) -> b.writeUtf(id));
     }
 
     public static SyncPrivateDimensionSettingsPacket decode(FriendlyByteBuf buf) {
@@ -74,7 +82,8 @@ public final class SyncPrivateDimensionSettingsPacket {
                 buf.readBoolean(), buf.readBoolean(), buf.readBoolean(),
                 buf.readVarInt(), buf.readVarInt(),
                 buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readBoolean(),
-                buf.readBoolean(), buf.readBoolean());
+                buf.readBoolean(), buf.readBoolean(),
+                buf.readCollection(ArrayList::new, FriendlyByteBuf::readUtf));
     }
 
     public static void handle(SyncPrivateDimensionSettingsPacket msg, Supplier<NetworkEvent.Context> ctx) {
@@ -82,7 +91,7 @@ public final class SyncPrivateDimensionSettingsPacket {
                 msg.monsterSpawning, msg.creatureSpawning,
                 msg.fixedTime, msg.fixedTimeValue, msg.weatherMode,
                 msg.allowExplosion, msg.explosionBreaksBlocks, msg.fireSpread, msg.hunger,
-                msg.allowFlight, msg.forceLoading));
+                msg.allowFlight, msg.forceLoading, msg.bannedSpawns));
         ctx.get().setPacketHandled(true);
     }
 }

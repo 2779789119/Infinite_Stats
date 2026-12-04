@@ -152,6 +152,24 @@ public class PlayerStats {
      */
     private boolean protectAcrossDeath = false;
 
+    // ========== 攻击附带效果（attack_effect 开关）==========
+
+    /** 勾选的效果 ID（攻击命中时施加）。 */
+    private final Set<String> attackEffects = new HashSet<>();
+    /** 施加对象：true = 自己，false = 被攻击的目标。 */
+    private boolean attackEffectsSelf = false;
+    /** 持续时间（tick）；{@link net.minecraft.world.effect.MobEffectInstance#INFINITE_DURATION} 表示永久。 */
+    private int attackEffectDuration = DEFAULT_ATTACK_EFFECT_DURATION;
+    /** 效果等级（0 = I）。 */
+    private int attackEffectAmplifier = 0;
+
+    /** 攻击效果默认持续时间：10 秒。 */
+    public static final int DEFAULT_ATTACK_EFFECT_DURATION = 200;
+    /** 攻击效果等级上限（0 = I，9 = X）。 */
+    public static final int MAX_ATTACK_EFFECT_AMPLIFIER = 9;
+    /** 攻击效果持续时间上限（1 小时）；{@code -1}（无限）单独放行。 */
+    public static final int MAX_ATTACK_EFFECT_DURATION = 72000;
+
     // 定点传送点集合：名称 → 传送点
     private final Map<String, Waypoint> waypoints = new HashMap<>();
 
@@ -888,6 +906,83 @@ public class PlayerStats {
         this.protectAcrossDeath = inherit;
     }
 
+    // ========== 攻击附带效果 ==========
+
+    /** 攻击时施加的效果 ID 列表（只读）。 */
+    public Set<String> getAttackEffects() {
+        return Collections.unmodifiableSet(attackEffects);
+    }
+
+    /** 是否已勾选任何攻击效果（供每次命中做零开销短路）。 */
+    public boolean hasAttackEffects() {
+        return !attackEffects.isEmpty();
+    }
+
+    public void addAttackEffect(String effectId) {
+        String id = normalizeAttackEffectId(effectId);
+        if (id != null && attackEffects.size() < 256) attackEffects.add(id);
+    }
+
+    public void removeAttackEffect(String effectId) {
+        String id = normalizeAttackEffectId(effectId);
+        if (id != null) attackEffects.remove(id);
+    }
+
+    public void clearAttackEffects() {
+        attackEffects.clear();
+    }
+
+    /** 覆盖整份效果列表（网络同步 / 界面提交时调用）。 */
+    public void setAttackEffects(Set<String> ids) {
+        Set<String> input = ids == null ? Collections.emptySet() : new HashSet<>(ids);
+        attackEffects.clear();
+        for (String raw : input) {
+            String id = normalizeAttackEffectId(raw);
+            if (id != null) attackEffects.add(id);
+            if (attackEffects.size() >= 256) break;
+        }
+    }
+
+    /** 只接受具体效果 ID（不接受 {@code *} / {@code ns:*} / {@code #tag}：一次命中施加整模组效果没有意义）。 */
+    private static String normalizeAttackEffectId(String raw) {
+        if (raw == null) return null;
+        String value = raw.trim().toLowerCase(Locale.ROOT);
+        if (value.isEmpty() || value.equals("*") || value.startsWith("#") || value.endsWith(":*")) return null;
+        return ResourceLocation.tryParse(value) == null ? null : value;
+    }
+
+    /** true = 效果施加给自己，false = 施加给被攻击的目标。 */
+    public boolean isAttackEffectsSelf() {
+        return attackEffectsSelf;
+    }
+
+    public void setAttackEffectsSelf(boolean self) {
+        this.attackEffectsSelf = self;
+    }
+
+    /** 施加效果的持续时间（tick）；{@link net.minecraft.world.effect.MobEffectInstance#INFINITE_DURATION} = 永久。 */
+    public int getAttackEffectDuration() {
+        return attackEffectDuration;
+    }
+
+    /** 设置持续时间：负值一律视为永久（{@code -1}），其余夹在 1 tick ~ 1 小时之间。 */
+    public void setAttackEffectDuration(int ticks) {
+        if (ticks < 0) {
+            this.attackEffectDuration = net.minecraft.world.effect.MobEffectInstance.INFINITE_DURATION;
+        } else {
+            this.attackEffectDuration = Math.max(1, Math.min(MAX_ATTACK_EFFECT_DURATION, ticks));
+        }
+    }
+
+    /** 施加的效果等级（0 = I）。 */
+    public int getAttackEffectAmplifier() {
+        return attackEffectAmplifier;
+    }
+
+    public void setAttackEffectAmplifier(int amplifier) {
+        this.attackEffectAmplifier = Math.max(0, Math.min(MAX_ATTACK_EFFECT_AMPLIFIER, amplifier));
+    }
+
     /**
      * 玩家实体克隆时搬运保护快照。
      * <p>
@@ -1384,6 +1479,12 @@ public class PlayerStats {
         tag.put("debuffWhitelist", toIdList(buffWhitelist));
         tag.putBoolean("protectAcrossDeath", protectAcrossDeath);
 
+        // 攻击附带效果：效果名单 + 施加对象 + 持续时长 + 等级
+        tag.put("attackEffects", toIdList(attackEffects));
+        tag.putBoolean("attackEffectsSelf", attackEffectsSelf);
+        tag.putInt("attackEffectDuration", attackEffectDuration);
+        tag.putInt("attackEffectAmplifier", attackEffectAmplifier);
+
         // 序列化定点传送点
         ListTag wpList = new ListTag();
         for (Map.Entry<String, Waypoint> entry : waypoints.entrySet()) {
@@ -1535,6 +1636,17 @@ public class PlayerStats {
         // 旧存档没有这个键 → 默认关闭（保持原本「死亡即终止保护」的行为）
         protectAcrossDeath = tag.contains("protectAcrossDeath") && tag.getBoolean("protectAcrossDeath");
 
+        // 攻击附带效果（旧存档没有这些键 → 空名单 / 默认值）
+        attackEffects.clear();
+        readIds(tag, "attackEffects", attackEffects);
+        // readIds 可能读进通配 / 标签等旧格式，统一过一遍合法性校验
+        setAttackEffects(new HashSet<>(attackEffects));
+        attackEffectsSelf = tag.contains("attackEffectsSelf") && tag.getBoolean("attackEffectsSelf");
+        setAttackEffectDuration(tag.contains("attackEffectDuration")
+                ? tag.getInt("attackEffectDuration") : DEFAULT_ATTACK_EFFECT_DURATION);
+        setAttackEffectAmplifier(tag.contains("attackEffectAmplifier")
+                ? tag.getInt("attackEffectAmplifier") : 0);
+
         // 反序列化定点传送点
         waypoints.clear();
         if (tag.contains("waypoints")) {
@@ -1678,6 +1790,11 @@ public class PlayerStats {
         this.buffWhitelist.clear();
         this.buffWhitelist.addAll(other.buffWhitelist);
         this.protectAcrossDeath = other.protectAcrossDeath;
+        this.attackEffects.clear();
+        this.attackEffects.addAll(other.attackEffects);
+        this.attackEffectsSelf = other.attackEffectsSelf;
+        this.attackEffectDuration = other.attackEffectDuration;
+        this.attackEffectAmplifier = other.attackEffectAmplifier;
         // 保护快照不在这里搬：由 PlayerEvent.Clone 显式调用 inheritProtection(其他, 是否死亡)，
         // 因为「死亡重生是否继承」取决于本开关，只有克隆入口知道是不是死亡。
         this.allocatedPoints.clear();
@@ -1735,7 +1852,11 @@ public class PlayerStats {
                 autoDepositUseWhitelist,
                 new HashSet<>(autoDepositBlacklist),
                 new HashSet<>(autoDepositWhitelist),
-                new HashSet<>(disabledStats)
+                new HashSet<>(disabledStats),
+                new HashSet<>(attackEffects),
+                attackEffectsSelf,
+                attackEffectDuration,
+                attackEffectAmplifier
         );
     }
 
@@ -1768,6 +1889,11 @@ public class PlayerStats {
         this.buffWhitelist.clear();
         if (snapshot.buffWhitelist != null) this.buffWhitelist.addAll(snapshot.buffWhitelist);
         this.protectAcrossDeath = snapshot.protectAcrossDeath;
+        this.attackEffects.clear();
+        if (snapshot.attackEffects != null) setAttackEffects(snapshot.attackEffects);
+        this.attackEffectsSelf = snapshot.attackEffectsSelf;
+        this.attackEffectDuration = snapshot.attackEffectDuration;
+        this.attackEffectAmplifier = snapshot.attackEffectAmplifier;
         this.waypoints.clear();
         this.waypoints.putAll(snapshot.waypoints);
         this.favorites.clear();
@@ -1817,6 +1943,14 @@ public class PlayerStats {
         public final Set<String> autoDepositWhitelist;
         /** 「功能开关」中已关闭的属性 id */
         public final Set<String> disabledStats;
+        /** 攻击时施加的效果 ID */
+        public final Set<String> attackEffects;
+        /** 攻击效果施加对象：true = 自己 */
+        public final boolean attackEffectsSelf;
+        /** 攻击效果持续时间（tick） */
+        public final int attackEffectDuration;
+        /** 攻击效果等级（0 = I） */
+        public final int attackEffectAmplifier;
 
         public StatsSnapshot(long level, long experience, long availablePoints,
                 long lastReviveTime, int passiveTickCounter,
@@ -1826,7 +1960,9 @@ public class PlayerStats {
                 Map<String, Waypoint> waypoints, long reviveInvulnUntilTick, Set<String> favorites,
                 Map<String, List<String>> networkPriorities,
                 boolean autoDepositUseWhitelist, Set<String> autoDepositBlacklist, Set<String> autoDepositWhitelist,
-                Set<String> disabledStats) {
+                Set<String> disabledStats,
+                Set<String> attackEffects, boolean attackEffectsSelf,
+                int attackEffectDuration, int attackEffectAmplifier) {
             this.level = level;
             this.experience = experience;
             this.availablePoints = availablePoints;
@@ -1845,6 +1981,10 @@ public class PlayerStats {
             this.autoDepositBlacklist = autoDepositBlacklist;
             this.autoDepositWhitelist = autoDepositWhitelist;
             this.disabledStats = disabledStats;
+            this.attackEffects = attackEffects;
+            this.attackEffectsSelf = attackEffectsSelf;
+            this.attackEffectDuration = attackEffectDuration;
+            this.attackEffectAmplifier = attackEffectAmplifier;
         }
     }
 }

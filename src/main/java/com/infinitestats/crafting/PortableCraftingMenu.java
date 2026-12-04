@@ -47,6 +47,8 @@ public class PortableCraftingMenu extends AbstractContainerMenu {
     private final ContainerData data;
     /** 成品去向：false=放入玩家背包（默认），true=放入存储空间。 */
     private boolean outputToStorage = false;
+    /** 复制模式：开启后不再合成，网格里任意物品都原样复制为成品，且取出不消耗材料。 */
+    private boolean copyMode = false;
     private boolean fillingGrid;
     /** 「消耗材料 + 自动补充」批量更新深度：>0 时抑制 slotsChanged，整批结束再统一重算一次。 */
     private int gridBatchDepth;
@@ -81,9 +83,10 @@ public class PortableCraftingMenu extends AbstractContainerMenu {
         this.stats = inv.player.getCapability(PlayerStatsProvider.PLAYER_STATS).orElseGet(PlayerStats::new);
         // 倍率视图与成品去向：随容器数据自动同步到客户端
         //   index 0 = 倍率；index 1 = 成品去向（0=背包，1=存储）；index 2 = 点数是否够再升一级
+        //   index 3 = 复制模式（0=关，1=开）
         this.data = new ContainerData() {
             /** 客户端读这份同步值，服务端按实时数据计算（同随身熔炉的写法）。 */
-            private final int[] synced = new int[3];
+            private final int[] synced = new int[4];
 
             @Override
             public int getCount() {
@@ -97,6 +100,7 @@ public class PortableCraftingMenu extends AbstractContainerMenu {
                     case 0 -> (int) Math.min(Integer.MAX_VALUE, stats.getCraftingMultiplier());
                     case 1 -> outputToStorage ? 1 : 0;
                     case 2 -> stats.getAvailablePoints() >= Config.CRAFTING_MULTIPLIER_COST.get() ? 1 : 0;
+                    case 3 -> copyMode ? 1 : 0;
                     default -> 0;
                 };
             }
@@ -107,6 +111,7 @@ public class PortableCraftingMenu extends AbstractContainerMenu {
                 switch (index) {
                     case 0 -> stats.setCraftingMultiplier(value);
                     case 1 -> outputToStorage = value != 0;
+                    case 3 -> copyMode = value != 0;
                     default -> { }
                 }
             }
@@ -165,6 +170,19 @@ public class PortableCraftingMenu extends AbstractContainerMenu {
         this.broadcastChanges();
     }
 
+    /** 当前是否为复制模式（任意物品放上去都原样复制，且不消耗材料）。 */
+    public boolean isCopyMode() {
+        return this.copyMode;
+    }
+
+    /** 切换复制模式；切换后立刻按新模式重算成品槽。 */
+    public void toggleCopyMode() {
+        if (level.isClientSide()) return;
+        this.copyMode = !this.copyMode;
+        this.refreshResult();
+        this.broadcastChanges();
+    }
+
     /** 任意网格槽变化 → 重新计算合成结果并同步到客户端（复刻 vanilla CraftingMenu 逻辑） */
     @Override
     public void slotsChanged(Container container) {
@@ -175,17 +193,28 @@ public class PortableCraftingMenu extends AbstractContainerMenu {
         // 装了 Polymorph（多态合成）时交给它挑配方：它会按玩家此前在原版合成台 / 随身工作台
         // 做过的选择决定用哪一个，并把候选列表同步给客户端的配方选择控件；
         // 没装或它没能给出结果时（返回 null）回退到原版「取第一个匹配配方」。
-        CraftingRecipe recipe = PolymorphCompat.getSelectedRecipe(serverPlayer, this, craftSlots, level);
-        if (recipe == null) {
-            recipe = level.getServer().getRecipeManager()
-                    .getRecipeFor(RecipeType.CRAFTING, craftSlots, level).orElse(null);
-        }
-
         ItemStack result = ItemStack.EMPTY;
-        if (recipe != null && resultSlots.setRecipeUsed(level, serverPlayer, recipe)) {
-            ItemStack assembled = recipe.assemble(craftSlots, level.registryAccess());
-            if (assembled.isItemEnabled(level.enabledFeatures())) {
-                result = assembled;
+        if (copyMode) {
+            // 复制模式：不查配方，直接把网格里第一个非空物品原样复制成成品。
+            // 因此任何物品（包括根本没有配方的东西）放上去都能复制。
+            for (int i = 0; i < craftSlots.getContainerSize(); i++) {
+                ItemStack source = craftSlots.getItem(i);
+                if (!source.isEmpty()) {
+                    result = source.copy();
+                    break;
+                }
+            }
+        } else {
+            CraftingRecipe recipe = PolymorphCompat.getSelectedRecipe(serverPlayer, this, craftSlots, level);
+            if (recipe == null) {
+                recipe = level.getServer().getRecipeManager()
+                        .getRecipeFor(RecipeType.CRAFTING, craftSlots, level).orElse(null);
+            }
+            if (recipe != null && resultSlots.setRecipeUsed(level, serverPlayer, recipe)) {
+                ItemStack assembled = recipe.assemble(craftSlots, level.registryAccess());
+                if (assembled.isItemEnabled(level.enabledFeatures())) {
+                    result = assembled;
+                }
             }
         }
         // 应用随身工作台物品倍率（影响每次合成的产出数量）
@@ -402,6 +431,13 @@ public class PortableCraftingMenu extends AbstractContainerMenu {
 
         @Override
         public void onTake(Player player, ItemStack stack) {
+            // 复制模式：网格里的材料原样保留，既不消耗也不补充；取走后立刻重算成品槽，
+            // 让结果槽马上重新填满，从而可以无限复制。
+            if (menu.isCopyMode()) {
+                this.checkTakeAchievements(stack);
+                menu.refreshResult();
+                return;
+            }
             // 记录取出前各网格槽的物品与数量
             ItemStack[] before = new ItemStack[craftSlots.getContainerSize()];
             for (int i = 0; i < before.length; i++) {

@@ -59,6 +59,12 @@ public final class PrivateDimensionRulesHandler {
         if (!PrivateDimensionState.isPrivateLevel(level)) return;
 
         MobCategory category = event.getEntity().getType().getCategory();
+        // 禁止生成表优先：不管生物属于哪个类别，命中表就拦
+        if (PrivateDimensionState.isSpawnBanned(
+                net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKey(event.getEntity().getType()))) {
+            event.setResult(Event.Result.DENY);
+            return;
+        }
         if (category == MobCategory.MONSTER) {
             if (!PrivateDimensionState.monsterSpawning) {
                 event.setResult(Event.Result.DENY);
