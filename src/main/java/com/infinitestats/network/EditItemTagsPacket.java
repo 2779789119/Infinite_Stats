@@ -1,6 +1,6 @@
 package com.infinitestats.network;
 
-import com.infinitestats.util.ItemEditUtil;
+import com.infinitestats.itemedit.ItemEditUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;

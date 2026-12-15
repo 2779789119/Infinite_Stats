@@ -17,6 +17,7 @@ import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.infinitestats.network.packet.bag.FillRecipePacket;
 
 /**
  * EMI 转移处理器的公共外壳：把无尽背包报给 EMI 的材料清单，并统一把「执行转移」转成
@@ -55,7 +56,7 @@ public abstract class AbstractBagHandler<T extends AbstractContainerMenu>
                 && !context.getInventory().canCraft(recipe)) {
             return false;
         }
-        NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.FillRecipePacket(id));
+        NetworkHandler.CHANNEL.sendToServer(new FillRecipePacket(id));
         return true;
     }
 

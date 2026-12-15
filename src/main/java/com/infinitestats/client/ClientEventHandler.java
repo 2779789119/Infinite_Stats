@@ -8,8 +8,8 @@ import com.infinitestats.event.StatEventHandler;
 import com.infinitestats.furnace.PortableFurnaceMenu;
 import com.infinitestats.furnace.FurnaceFuelBufferMenu;
 import com.infinitestats.furnace.FurnaceOrePriorityMenu;
-import com.infinitestats.client.PortableFurnaceScreen;
-import com.infinitestats.client.FurnaceOrePriorityScreen;
+import com.infinitestats.client.screen.PortableFurnaceScreen;
+import com.infinitestats.client.screen.FurnaceOrePriorityScreen;
 import com.infinitestats.handler.CooldownHandler;
 import com.infinitestats.handler.MobilityHandler;
 import com.infinitestats.handler.UtilityHandler;
@@ -17,7 +17,7 @@ import com.infinitestats.network.NetworkHandler;
 import com.infinitestats.stats.PlayerStats;
 import com.infinitestats.stats.PlayerStatsProvider;
 import com.infinitestats.stats.StatType;
-import com.infinitestats.util.EntityPanelWand;
+import com.infinitestats.entitypanel.EntityPanelWand;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.client.gui.screens.MenuScreens;
@@ -46,6 +46,22 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
 import net.minecraftforge.registries.ForgeRegistries;
+import com.infinitestats.client.screen.EntityPickerScreen;
+import com.infinitestats.client.screen.StatsScreen;
+import com.infinitestats.client.screen.FurnaceFuelBufferScreen;
+import com.infinitestats.client.screen.PortableSalvageScreen;
+import com.infinitestats.client.screen.WaypointScreen;
+import com.infinitestats.client.overlay.StatsHudOverlay;
+import com.infinitestats.client.screen.PortableInfuserScreen;
+import com.infinitestats.client.screen.BagStationScreen;
+import com.infinitestats.client.screen.ItemEditorScreen;
+import com.infinitestats.client.screen.AchievementManagerScreen;
+import com.infinitestats.client.screen.PortableToolsScreen;
+import com.infinitestats.client.screen.ItemBagScreen;
+import com.infinitestats.client.screen.FurnaceProductBufferScreen;
+import com.infinitestats.client.screen.PortableCraftingScreen;
+import com.infinitestats.network.packet.bag.DepositContainerPacket;
+import com.infinitestats.network.packet.bag.ItemBagActionPacket;
 
 /**
  * 客户端事件处理器 — 处理按键输入和 GUI 覆盖层注册
@@ -223,6 +239,7 @@ public final class ClientEventHandler {
     @SubscribeEvent
     public static void onLoggingOut(net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
         ClientItemBag.reset();
+        ClientFluidBag.reset();
     }
 
     /** 玩家是否已解锁「无尽背包」（受「功能开关」影响）。 */
@@ -275,7 +292,7 @@ public final class ClientEventHandler {
                 net.minecraft.client.gui.components.Button.builder(
                                 Component.translatable("gui.infinitestats.bag.deposit_short"),
                                 b -> NetworkHandler.CHANNEL.sendToServer(
-                                        new NetworkHandler.DepositContainerPacket()))
+                                        new DepositContainerPacket()))
                         .bounds(x, y, 24, 20)
                         .tooltip(net.minecraft.client.gui.components.Tooltip.create(
                                 Component.translatable("gui.infinitestats.bag.deposit_tip")))
@@ -297,8 +314,8 @@ public final class ClientEventHandler {
                                 autoDepositLabel(containerAutoDepositOn()),
                                 b -> {
                                     NetworkHandler.CHANNEL.sendToServer(
-                                            new NetworkHandler.ItemBagActionPacket(
-                                                    NetworkHandler.ItemBagActionPacket.TOGGLE_CONTAINER_AUTO_DEPOSIT,
+                                            new ItemBagActionPacket(
+                                                    ItemBagActionPacket.TOGGLE_CONTAINER_AUTO_DEPOSIT,
                                                     net.minecraft.world.item.ItemStack.EMPTY, 0));
                                     // 服务端快照回来前先在本地翻一下，按钮立刻有反馈
                                     LocalPlayer player = Minecraft.getInstance().player;

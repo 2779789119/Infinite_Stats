@@ -18,6 +18,8 @@ import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.ShapedRecipe;
 
 import java.util.*;
+import com.infinitestats.network.packet.crafting.CraftingRecipeFillPacket;
+import com.infinitestats.network.packet.storage.RequestNetworkItemsPacket;
 
 /**
  * 随身工作台的 JEI 一键转移配方处理器。
@@ -54,7 +56,7 @@ public class PortableCraftingRecipeTransferHandler implements IRecipeTransferHan
      * 调用时机：打开随身工作台 / 随身熔炉 GUI 时。
      */
     public static void requestNetworkItems() {
-        NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.RequestNetworkItemsPacket());
+        NetworkHandler.CHANNEL.sendToServer(new RequestNetworkItemsPacket());
     }
 
     /** 检查缓存是否有效 */
@@ -125,7 +127,7 @@ public class PortableCraftingRecipeTransferHandler implements IRecipeTransferHan
             return null;
         }
         Ingredient[] grid = buildGrid(recipe);
-        NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.CraftingRecipeFillPacket(grid));
+        NetworkHandler.CHANNEL.sendToServer(new CraftingRecipeFillPacket(grid));
         return null;
     }
 

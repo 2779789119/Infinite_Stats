@@ -1,12 +1,13 @@
 package com.infinitestats.bag;
 
-import com.infinitestats.util.ItemSort;
+import com.infinitestats.itemedit.ItemSort;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraftforge.fluids.FluidStack;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -39,6 +40,13 @@ public final class ItemBag {
     private int kindCount;
     /** 所有条目的数量总和。 */
     private long totalCount;
+
+    /** 流体 id（含 NBT）→ 该流体的账本条目。 */
+    private final Map<FluidStack, FluidEntry> fluids = new LinkedHashMap<>();
+    /** 流体种类数（去重后）。 */
+    private int fluidKindCount;
+    /** 全部流体的毫桶总量。 */
+    private long totalFluidAmount;
 
     /**
      * 严格单调的时间戳序列：同一毫秒内连续存入/取出也要能分出先后，
@@ -79,6 +87,40 @@ public final class ItemBag {
         }
     }
 
+    /**
+     * 一条流体记录：{@code proto} 只表示「哪种流体 + 哪份 NBT」，数量（mB）在 {@link #amount}，
+     * 同样用 {@code long} 保存，不受原版单格上限约束。
+     */
+    public static final class FluidEntry {
+        final FluidStack proto;
+        long amount;
+        long insertedAt;
+        long modifiedAt;
+
+        FluidEntry(FluidStack proto, long amount, long insertedAt, long modifiedAt) {
+            this.proto = proto;
+            this.amount = amount;
+            this.insertedAt = insertedAt;
+            this.modifiedAt = modifiedAt;
+        }
+
+        public FluidStack prototype() {
+            return proto;
+        }
+
+        public long amount() {
+            return amount;
+        }
+
+        public long insertedAt() {
+            return insertedAt;
+        }
+
+        public long modifiedAt() {
+            return modifiedAt;
+        }
+    }
+
     public int kindCount() {
         return kindCount;
     }
@@ -95,6 +137,92 @@ public final class ItemBag {
         buckets.clear();
         kindCount = 0;
         totalCount = 0;
+        fluids.clear();
+        fluidKindCount = 0;
+        totalFluidAmount = 0;
+    }
+
+    // ======================== 流体账本 ========================
+
+    public int fluidKindCount() {
+        return fluidKindCount;
+    }
+
+    public long totalFluidAmount() {
+        return totalFluidAmount;
+    }
+
+    public boolean hasFluids() {
+        return fluidKindCount > 0;
+    }
+
+    /** 归一化流体键：只保留流体种类与 NBT，数量恒为 1（{@link FluidStack#equals} 本来就不看数量）。 */
+    private static FluidStack fluidKey(FluidStack stack) {
+        return stack == null || stack.isEmpty() ? FluidStack.EMPTY : new FluidStack(stack, 1);
+    }
+
+    /**
+     * 存入流体。
+     *
+     * @param stack 要存入的流体（不会被修改；数量按 mB 计）
+     * @return 没能存进去的数量（本实现无上限，正常恒为 0）
+     */
+    public long insertFluid(FluidStack stack) {
+        if (stack == null || stack.isEmpty()) return 0;
+        int amount = stack.getAmount();
+        if (amount <= 0) return 0;
+
+        FluidStack key = fluidKey(stack);
+        if (key.isEmpty()) return amount;
+        long now = nextStamp();
+        FluidEntry e = fluids.get(key);
+        if (e != null) {
+            e.amount += amount;
+            e.modifiedAt = now;
+        } else {
+            fluids.put(key, new FluidEntry(key.copy(), amount, now, now));
+            fluidKindCount++;
+        }
+        totalFluidAmount += amount;
+        return 0;
+    }
+
+    /** 某种流体当前存了多少（mB，只看流体与 NBT）。 */
+    public long fluidCount(FluidStack template) {
+        if (template == null || template.isEmpty()) return 0L;
+        FluidEntry e = fluids.get(fluidKey(template));
+        return e == null ? 0L : e.amount;
+    }
+
+    /**
+     * 取出流体。
+     *
+     * @param template 模板（只看流体与 NBT，不看数量）
+     * @param want     想要的数量（mB）
+     * @return 实际取出的流体；取不到时为空（数量超过 {@link Integer#MAX_VALUE} 会被截断）
+     */
+    public FluidStack extractFluid(FluidStack template, long want) {
+        if (template == null || template.isEmpty() || want <= 0) return FluidStack.EMPTY;
+        FluidStack key = fluidKey(template);
+        if (key.isEmpty()) return FluidStack.EMPTY;
+        FluidEntry e = fluids.get(key);
+        if (e == null || e.amount <= 0) return FluidStack.EMPTY;
+
+        long taken = Math.min(want, e.amount);
+        if (taken <= 0) return FluidStack.EMPTY;
+        e.amount -= taken;
+        e.modifiedAt = nextStamp();
+        totalFluidAmount -= taken;
+        if (e.amount <= 0) {
+            fluids.remove(key);
+            fluidKindCount--;
+        }
+        return new FluidStack(e.proto, (int) Math.min(taken, Integer.MAX_VALUE));
+    }
+
+    /** 流体条目快照（按首次收容顺序）。 */
+    public List<FluidEntry> fluidEntries() {
+        return new ArrayList<>(fluids.values());
     }
 
     /**
@@ -306,6 +434,12 @@ public final class ItemBag {
         }
         kindCount = other.kindCount;
         totalCount = other.totalCount;
+        for (FluidEntry src : other.fluids.values()) {
+            FluidStack proto = new FluidStack(src.proto, 1);
+            fluids.put(proto, new FluidEntry(proto, src.amount, src.insertedAt, src.modifiedAt));
+        }
+        fluidKindCount = other.fluidKindCount;
+        totalFluidAmount = other.totalFluidAmount;
         lastStamp = other.lastStamp;
     }
 
@@ -324,6 +458,18 @@ public final class ItemBag {
             list.add(tag);
         }
         root.put("Entries", list);
+        ListTag fluidList = new ListTag();
+        for (FluidEntry e : fluids.values()) {
+            CompoundTag tag = new CompoundTag();
+            CompoundTag fluidTag = new CompoundTag();
+            e.proto.writeToNBT(fluidTag);
+            tag.put("Fluid", fluidTag);
+            tag.putLong("Amount", e.amount);
+            tag.putLong("Inserted", e.insertedAt);
+            tag.putLong("Modified", e.modifiedAt);
+            fluidList.add(tag);
+        }
+        root.put("Fluids", fluidList);
         root.putLong("LastStamp", lastStamp);
         return root;
     }
@@ -367,6 +513,30 @@ public final class ItemBag {
                 kindCount++;
                 totalCount += count;
             }
+        }
+        ListTag fluidList = root.getList("Fluids", Tag.TAG_COMPOUND);
+        for (int i = 0; i < fluidList.size(); i++) {
+            CompoundTag tag = fluidList.getCompound(i);
+            FluidStack loaded = FluidStack.loadFluidStackFromNBT(tag.getCompound("Fluid"));
+            long amount = tag.getLong("Amount");
+            if (loaded.isEmpty() || amount <= 0) continue;
+
+            long insertedAt = tag.getLong("Inserted");
+            long modifiedAt = tag.getLong("Modified");
+            if (modifiedAt <= 0) modifiedAt = insertedAt;
+            lastStamp = Math.max(lastStamp, Math.max(insertedAt, modifiedAt));
+
+            FluidStack key = new FluidStack(loaded, 1);
+            FluidEntry existing = fluids.get(key);
+            if (existing != null) {
+                existing.amount += amount;
+                existing.insertedAt = earlier(existing.insertedAt, insertedAt);
+                existing.modifiedAt = Math.max(existing.modifiedAt, modifiedAt);
+            } else {
+                fluids.put(key, new FluidEntry(key.copy(), amount, insertedAt, modifiedAt));
+                fluidKindCount++;
+            }
+            totalFluidAmount += amount;
         }
         lastStamp = Math.max(lastStamp, root.getLong("LastStamp"));
     }

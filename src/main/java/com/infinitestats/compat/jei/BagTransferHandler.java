@@ -17,6 +17,7 @@ import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.crafting.Recipe;
 
 import java.util.Optional;
+import com.infinitestats.network.packet.bag.FillRecipePacket;
 
 /**
  * JEI 一键转移的通用实现：材料不够时从<b>无尽背包</b>补。
@@ -79,7 +80,7 @@ public class BagTransferHandler<C extends AbstractContainerMenu, R> implements I
             return null;
         }
 
-        NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.FillRecipePacket(id));
+        NetworkHandler.CHANNEL.sendToServer(new FillRecipePacket(id));
         return null;
     }
 }

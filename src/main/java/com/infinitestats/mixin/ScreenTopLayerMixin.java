@@ -1,6 +1,6 @@
 package com.infinitestats.mixin;
 
-import com.infinitestats.client.PanelScreen;
+import com.infinitestats.client.screen.PanelScreen;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import org.spongepowered.asm.mixin.Mixin;

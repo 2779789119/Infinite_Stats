@@ -119,6 +119,7 @@ public final class StatsDeltaPacket {
         writeBoolean(buf, d.craftingAutoRefill);
         writeBoolean(buf, d.gridAutoRefill);
         writeBoolean(buf, d.containerAutoDeposit);
+        writeBoolean(buf, d.fluidAutoSuck);
     }
 
     // ======================== 解码 ========================
@@ -192,6 +193,7 @@ public final class StatsDeltaPacket {
         d.craftingAutoRefill = readBoolean(buf);
         d.gridAutoRefill = readBoolean(buf);
         d.containerAutoDeposit = readBoolean(buf);
+        d.fluidAutoSuck = readBoolean(buf);
 
         return new StatsDeltaPacket(d);
     }

@@ -1,7 +1,7 @@
 package com.infinitestats.network;
 
 import com.infinitestats.compat.CuriosBridge;
-import com.infinitestats.util.ItemEditUtil;
+import com.infinitestats.itemedit.ItemEditUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;

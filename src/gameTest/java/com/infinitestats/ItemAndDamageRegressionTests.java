@@ -7,7 +7,7 @@ import com.infinitestats.stats.PlayerStats;
 import com.infinitestats.stats.PlayerStatsProvider;
 import com.infinitestats.stats.StatType;
 import com.infinitestats.util.EnchantLimits;
-import com.infinitestats.util.ItemEditUtil;
+import com.infinitestats.itemedit.ItemEditUtil;
 import com.mojang.authlib.GameProfile;
 import io.netty.buffer.Unpooled;
 import net.minecraft.gametest.framework.GameTest;

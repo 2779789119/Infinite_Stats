@@ -28,6 +28,8 @@ public final class ItemBagProvider implements ICapabilityProvider, INBTSerializa
     public static final byte SOURCE_BAG = 0;
     /** 同步包来源：已连接的其它存储（RS / AE2 / BD / 汤姆 / 背包模组）。 */
     public static final byte SOURCE_NETWORK = 1;
+    /** 同步包来源：背包里收容的液体（流体走独立的 {@code SyncBagFluidPacket}）。 */
+    public static final byte SOURCE_FLUID = 2;
 
     private ItemBag bag;
     private final LazyOptional<ItemBag> optional = LazyOptional.of(this::getOrCreate);

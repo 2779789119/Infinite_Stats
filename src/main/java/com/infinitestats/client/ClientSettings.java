@@ -8,6 +8,7 @@ import net.minecraftforge.api.distmarker.OnlyIn;
 
 import java.io.*;
 import java.nio.file.Path;
+import com.infinitestats.itemedit.ItemSort;
 
 /**
  * 客户端设置 — 持久化保存面板/HUD 的位置和缩放
@@ -68,11 +69,11 @@ public final class ClientSettings {
 
     /**
      * 无尽背包界面的排序模式：主排序键 / 主方向 / 次排序键 / 次方向 / 分类，
-     * 由 {@link com.infinitestats.util.ItemSort} 打包成一个 int。
+     * 由 {@link com.infinitestats.itemedit.ItemSort} 打包成一个 int。
      * <p>
      * 持久化保存 —— 否则每次开界面都要重新点一遍排序和分类。
      */
-    public static int bagSortMode = com.infinitestats.util.ItemSort.DEFAULT;
+    public static int bagSortMode = com.infinitestats.itemedit.ItemSort.DEFAULT;
 
     // ========== 文件路径 ==========
 

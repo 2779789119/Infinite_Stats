@@ -12,6 +12,9 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RegisterClientCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import com.infinitestats.client.overlay.StatsHudOverlay;
+import com.infinitestats.client.screen.HudEditScreen;
+import com.infinitestats.client.screen.AchievementManagerScreen;
 
 /**
  * 客户端命令注册 - 用于调整 HUD 等客户端设置

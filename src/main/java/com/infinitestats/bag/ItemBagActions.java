@@ -4,14 +4,20 @@ import com.infinitestats.Config;
 import com.infinitestats.compat.NetworkHandle;
 import com.infinitestats.compat.NetworkIO;
 import com.infinitestats.network.NetworkHandler;
-import com.infinitestats.util.ItemCategory;
-import com.infinitestats.util.ItemSearch;
-import com.infinitestats.util.ItemSort;
+import com.infinitestats.itemedit.ItemCategory;
+import com.infinitestats.itemedit.ItemSearch;
+import com.infinitestats.itemedit.ItemSort;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraftforge.fluids.FluidActionResult;
+import net.minecraftforge.fluids.FluidStack;
+import net.minecraftforge.fluids.FluidType;
+import net.minecraftforge.fluids.FluidUtil;
+import net.minecraftforge.fluids.capability.IFluidHandler;
 import net.minecraftforge.network.PacketDistributor;
 
 import java.util.ArrayList;
@@ -19,6 +25,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import com.infinitestats.network.packet.bag.SyncBagFluidPacket;
+import com.infinitestats.network.packet.bag.SyncItemBagPacket;
 
 /**
  * 服务端侧的背包动作：取出、全部存入、把最新内容推回客户端。
@@ -29,7 +37,7 @@ import java.util.UUID;
 public final class ItemBagActions {
 
     /** 每次同步包携带的最大条目数：太多了会撞上 Forge 的包大小上限。 */
-    private static final int SYNC_BATCH = 200;
+    private static final int SYNC_BATCH = 100;
 
     // ===== 排序模式（客户端与服务端共用编号，已由 ItemSort 打包多级排序 + 分类）=====
     /** 默认：名称升序 + 数量降序。 */
@@ -429,10 +437,44 @@ public final class ItemBagActions {
         sendBatches(player, ItemBagProvider.SOURCE_BAG,
                 bag == null ? List.of() : bag.snapshot(),
                 bag == null ? ItemSort.NO_TIMES : bag.timeSource(), 0);
+        syncFluids(player);
         // 背包变了：让 RS / BD 那边的「背包存储」立刻重算，不用等下一次定时刷新
         com.infinitestats.compat.StorageRelay.requestRefresh();
         // FTB Quests：物品检测任务只认原版物品栏，得主动让它重扫一次（内部有节流）
         com.infinitestats.compat.FtbQuestsCompat.notifyBagChanged(player);
+    }
+
+    /**
+     * 把背包里收容的液体账本全量推给客户端（按 {@link #SYNC_BATCH} 条分包）。
+     * <p>
+     * 液体种类通常远少于物品种类，但数量是 mB 的 {@code long}，与物品数量分开传。
+     */
+    public static void syncFluids(ServerPlayer player) {
+        ItemBag bag = bagOf(player);
+        List<ItemBag.FluidEntry> entries = bag == null ? List.of() : bag.fluidEntries();
+        if (entries.isEmpty()) {
+            NetworkHandler.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                    new SyncBagFluidPacket(List.of(), new long[0], new long[0], new long[0], true, true));
+            return;
+        }
+        for (int from = 0; from < entries.size(); from += SYNC_BATCH) {
+            int to = Math.min(from + SYNC_BATCH, entries.size());
+            int size = to - from;
+            List<FluidStack> fluids = new ArrayList<>(size);
+            long[] amounts = new long[size];
+            long[] inserted = new long[size];
+            long[] modified = new long[size];
+            for (int i = 0; i < size; i++) {
+                ItemBag.FluidEntry e = entries.get(from + i);
+                fluids.add(new FluidStack(e.prototype(), 1));
+                amounts[i] = e.amount();
+                inserted[i] = e.insertedAt();
+                modified[i] = e.modifiedAt();
+            }
+            NetworkHandler.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                    new SyncBagFluidPacket(fluids, amounts, inserted, modified,
+                            from == 0, to >= entries.size()));
+        }
     }
 
     /**
@@ -557,7 +599,7 @@ public final class ItemBagActions {
                                     ItemSort.TimeSource times, int totalKinds) {
         if (items.isEmpty()) {
             NetworkHandler.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                    new NetworkHandler.SyncItemBagPacket(source, List.of(),
+                    new SyncItemBagPacket(source, List.of(),
                             new long[0], new long[0], true, true, totalKinds));
             return;
         }
@@ -572,7 +614,7 @@ public final class ItemBagActions {
                 modified[i] = times.modified(batch.get(i));
             }
             NetworkHandler.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                    new NetworkHandler.SyncItemBagPacket(
+                    new SyncItemBagPacket(
                             source, batch, inserted, modified,
                             from == 0, to >= items.size(), totalKinds));
         }
@@ -681,6 +723,211 @@ public final class ItemBagActions {
             sync(player);
         }
         return total;
+    }
+
+    // ======================== 液体收容与取出 ========================
+
+    /**
+     * 无尽背包的流体账本适配器：让 Forge 的 {@link IFluidHandler} 通用工具
+     * （{@link FluidUtil#tryEmptyContainer} / {@link FluidUtil#tryFillContainer}）直接对接本模组的液体账本，
+     * 自动兼容原版桶、模组储罐 / 流体单元等所有实现 {@code FLUID_HANDLER_ITEM} 的容器。
+     */
+    private static final class BagFluidHandler implements IFluidHandler {
+        private final ItemBag bag;
+        /** 限定只能取这一种流体；{@code null} 表示作为接收方时接受任意流体。 */
+        private final FluidStack target;
+
+        BagFluidHandler(ItemBag bag, FluidStack target) {
+            this.bag = bag;
+            this.target = target;
+        }
+
+        @Override
+        public int getTanks() {
+            return 1;
+        }
+
+        @Override
+        public FluidStack getFluidInTank(int tank) {
+            if (target == null || target.isEmpty()) return FluidStack.EMPTY;
+            long have = bag.fluidCount(target);
+            if (have <= 0) return FluidStack.EMPTY;
+            return new FluidStack(target, (int) Math.min(have, Integer.MAX_VALUE));
+        }
+
+        @Override
+        public int getTankCapacity(int tank) {
+            return Integer.MAX_VALUE;
+        }
+
+        @Override
+        public boolean isFluidValid(int tank, FluidStack stack) {
+            return target == null || (stack != null && target.isFluidEqual(stack));
+        }
+
+        @Override
+        public int fill(FluidStack resource, FluidAction action) {
+            if (resource == null || resource.isEmpty()) return 0;
+            if (target != null && !target.isFluidEqual(resource)) return 0;
+            int amount = resource.getAmount();
+            if (amount <= 0) return 0;
+            if (action.simulate()) return amount;
+            long remaining = bag.insertFluid(resource);
+            return (int) Math.max(0L, amount - remaining);
+        }
+
+        @Override
+        public FluidStack drain(FluidStack resource, FluidAction action) {
+            if (resource == null || resource.isEmpty()) return FluidStack.EMPTY;
+            if (target != null && !target.isFluidEqual(resource)) return FluidStack.EMPTY;
+            return drainFromBag(resource, Math.min(resource.getAmount(), Integer.MAX_VALUE), action);
+        }
+
+        @Override
+        public FluidStack drain(int maxDrain, FluidAction action) {
+            if (target == null || target.isEmpty() || maxDrain <= 0) return FluidStack.EMPTY;
+            return drainFromBag(target, maxDrain, action);
+        }
+
+        private FluidStack drainFromBag(FluidStack proto, int maxDrain, FluidAction action) {
+            if (maxDrain <= 0) return FluidStack.EMPTY;
+            long have = bag.fluidCount(proto);
+            int amount = (int) Math.min(have, maxDrain);
+            if (amount <= 0) return FluidStack.EMPTY;
+            if (action.execute()) bag.extractFluid(proto, amount);
+            return new FluidStack(proto, amount);
+        }
+    }
+
+    /**
+     * 把光标上流体容器里的液体吸进背包，容器变成空容器（留在光标 / 背包）。
+     * <p>
+     * 通用走 {@link FluidUtil#tryEmptyContainer}：原版桶（水 / 岩浆 / 牛奶 / 细雪与模组桶）、
+     * 模组储罐 / 流体单元等凡是有 {@code FLUID_HANDLER_ITEM} 能力的都能被吸干；
+     * 多槽容器会循环吸空，直到没有可吸的液体或结果为空容器。
+     */
+    public static void drainCarriedFluid(ServerPlayer player) {
+        ItemBag bag = bagOf(player);
+        AbstractContainerMenu menu = player.containerMenu;
+        if (bag == null || menu == null) return;
+        ItemStack carried = menu.getCarried();
+        if (carried.isEmpty()) {
+            player.displayClientMessage(
+                    Component.translatable("message.infinitestats.bag.fluid.nothing"), true);
+            return;
+        }
+
+        ItemStack working = carried.copyWithCount(1);
+        long moved = 0L;
+        // 多槽容器（如部分模组的储罐/电池式容器）一次只能倒出第一槽，循环到吸不动为止
+        for (int pass = 0; pass < 8; pass++) {
+            long before = bag.totalFluidAmount();
+            FluidActionResult result = FluidUtil.tryEmptyContainer(
+                    working, new BagFluidHandler(bag, null), Integer.MAX_VALUE, player, true);
+            long delta = bag.totalFluidAmount() - before;
+            if (!result.isSuccess() || delta <= 0L) break;
+            moved += delta;
+            working = result.getResult();
+            if (working.isEmpty()) break;
+        }
+        if (moved <= 0L) {
+            player.displayClientMessage(
+                    Component.translatable("message.infinitestats.bag.fluid.nothing"), true);
+            return;
+        }
+
+        if (carried.getCount() <= 1) {
+            menu.setCarried(working.isEmpty() ? ItemStack.EMPTY : working);
+        } else {
+            carried.shrink(1);
+            menu.setCarried(carried.isEmpty() ? ItemStack.EMPTY : carried);
+            if (!working.isEmpty()) {
+                player.getInventory().placeItemBackInInventory(working);
+            }
+        }
+        syncCarried(player, menu);
+        player.getInventory().setChanged();
+        menu.broadcastChanges();
+        player.displayClientMessage(
+                Component.translatable("message.infinitestats.bag.fluid.drained", moved), true);
+        sync(player);
+    }
+
+    /**
+     * 从液体账本取出液体，灌进光标上的容器 / 变成对应流体桶。
+     * <p>
+     * <ul>
+     *   <li>光标拿着流体容器（模组储罐 / 空桶 / 已装同种流体的容器）→ 往里灌；</li>
+     *   <li>光标空着 → 借一个空桶接成对应流体桶（该流体有桶才能这样做）；</li>
+     *   <li>光标是别的东西 → 灌不进去，提示需要手持容器。</li>
+     * </ul>
+     *
+     * @param want 最多取多少 mB（≤0 按一桶 1000 mB；{@link Integer#MAX_VALUE} 表示灌满容器）
+     */
+    public static void withdrawFluid(ServerPlayer player, FluidStack template, int want) {
+        if (template == null || template.isEmpty()) return;
+        ItemBag bag = bagOf(player);
+        AbstractContainerMenu menu = player.containerMenu;
+        if (bag == null || menu == null) return;
+
+        long have = bag.fluidCount(template);
+        if (have <= 0L) {
+            player.displayClientMessage(
+                    Component.translatable("message.infinitestats.bag.fluid.empty_entry"), true);
+            sync(player);
+            return;
+        }
+
+        int max = want <= 0 ? FluidType.BUCKET_VOLUME : want;
+        BagFluidHandler source = new BagFluidHandler(bag, template);
+        ItemStack carried = menu.getCarried();
+        long before = bag.totalFluidAmount();
+
+        if (carried.isEmpty()) {
+            // 空手：试着用空桶接成流体桶（一次最多一桶）
+            int bucketWant = Math.min(max, FluidType.BUCKET_VOLUME);
+            FluidActionResult result = FluidUtil.tryFillContainer(
+                    new ItemStack(Items.BUCKET), source, bucketWant, player, true);
+            if (!result.isSuccess() || result.getResult().isEmpty()) {
+                player.displayClientMessage(Component.translatable(
+                        "message.infinitestats.bag.fluid.need_container",
+                        template.getDisplayName()), true);
+                return;
+            }
+            menu.setCarried(result.getResult());
+        } else {
+            FluidActionResult result = FluidUtil.tryFillContainer(
+                    carried.copyWithCount(1), source, max, player, true);
+            if (!result.isSuccess()) {
+                player.displayClientMessage(Component.translatable(
+                        "message.infinitestats.bag.fluid.fill_failed",
+                        template.getDisplayName()), true);
+                return;
+            }
+            ItemStack filled = result.getResult();
+            if (carried.getCount() <= 1) {
+                menu.setCarried(filled);
+            } else {
+                carried.shrink(1);
+                menu.setCarried(carried.isEmpty() ? ItemStack.EMPTY : carried);
+                if (!filled.isEmpty()) {
+                    if (!player.getInventory().add(filled)) {
+                        player.getInventory().placeItemBackInInventory(filled);
+                    }
+                }
+            }
+        }
+
+        if (before - bag.totalFluidAmount() <= 0L) {
+            player.displayClientMessage(Component.translatable(
+                    "message.infinitestats.bag.fluid.fill_failed",
+                    template.getDisplayName()), true);
+            return;
+        }
+        syncCarried(player, menu);
+        player.getInventory().setChanged();
+        menu.broadcastChanges();
+        sync(player);
     }
 
     private static List<NetworkHandle> networksWithoutBag(ServerPlayer player) {

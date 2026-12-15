@@ -111,6 +111,14 @@ public class UtilityHandler implements StatEffectHandler {
             t.printStackTrace();
         }
 
+        // 自动吸液：无尽背包液体页的开关打开时，定时把玩家周围的液体源方块收进液体账本
+        // （内部 0.5 秒扫描一次，半径见配置 ItemBag.itemBagFluidAutoSuckRadius）
+        try {
+            com.infinitestats.bag.FluidAutoSuck.tick(player, stats, tickCount);
+        } catch (Throwable t) {
+            t.printStackTrace();
+        }
+
         // 交易即刻补货：正在与村民交易时把已消耗的条目立刻补满
         if (tickCount % 5 == 0 && stats.isToggleActive("trade_restock")) {
             try {

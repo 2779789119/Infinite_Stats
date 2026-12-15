@@ -1,0 +1,330 @@
+package com.infinitestats.client.ui;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.Component;
+
+import java.util.List;
+
+/**
+ * 物品编辑器系列界面（主编辑 / 条目选择 / 元数据编辑）的统一视觉规范。
+ * <p>
+ * 集中管理配色、尺寸常量与公共绘制（面板、标题栏、分隔线、滚动条、浮窗），
+ * 让三个界面的风格与间距保持一致，避免各自维护一套魔法数字。
+ */
+public final class EditorUi {
+
+    private EditorUi() {}
+
+    // ======================== 配色 ========================
+
+    /** 标题与强调（绿） */
+    public static final int ACCENT = 0xFF4ADE80;
+    /** 分区标题与数值（金） */
+    public static final int GOLD = 0xFFFFD166;
+    /** 主文本 */
+    public static final int PRIMARY = 0xFFE2E8F0;
+    /** 次要文本 */
+    public static final int SECONDARY = 0xFF94A3B8;
+    /** 危险 / 错误 */
+    public static final int DANGER = 0xFFF87171;
+    /** 信息 / 高亮（蓝） */
+    public static final int INFO = 0xFF60A5FA;
+
+    public static final int BG_PANEL = 0xE81A1A2E;
+    public static final int BG_HEADER = 0xFF1E293B;
+    public static final int BG_ITEM_BAR = 0xFF16202E;
+    public static final int BG_ROW = 0x50252535;
+    public static final int BG_ROW_HOVER = 0x80353550;
+    public static final int BG_ROW_DRAG = 0x80506A50;
+    public static final int BG_DEL = 0x504A2A1A;
+    public static final int BG_DEL_HOVER = 0x80AA4040;
+    public static final int BG_DIVIDER = 0x40252540;
+    public static final int BG_SB_TRACK = 0x30151520;
+    public static final int BG_SB = 0x80555570;
+    public static final int BG_SB_HOVER = 0xB08888A0;
+    public static final int BG_BAR_TRACK = 0xFF2A2A3A;
+
+    // ======================== 尺寸 ========================
+
+    /** 标题栏高度，三个界面统一 */
+    public static final int HEADER_H = 24;
+    /** 列表行高 */
+    public static final int ROW_H = 22;
+    /** 面板内边距 */
+    public static final int GAP = 8;
+    /** 滚动条宽度 */
+    public static final int SCROLL_W = 5;
+    /** 行内删除按钮边长 */
+    public static final int DEL_SIZE = 16;
+
+    // ======================== 绘制 ========================
+
+    /** 面板底色 + 标题栏底色（不含标题文字）。 */
+    public static void panel(GuiGraphics g, int x, int y, int w, int h) {
+        g.fill(x, y, x + w, y + h, BG_PANEL);
+        g.fill(x, y, x + w, y + HEADER_H, BG_HEADER);
+    }
+
+    /** 居中标题，垂直居中于标题栏。 */
+    public static void title(GuiGraphics g, Font font, int x, int y, int w, String text) {
+        g.drawCenteredString(font, text, x + w / 2, y + (HEADER_H - font.lineHeight) / 2 + 1, ACCENT);
+    }
+
+    public static void dividerH(GuiGraphics g, int x, int y, int w) {
+        g.fill(x, y, x + w, y + 1, BG_DIVIDER);
+    }
+
+    public static void dividerV(GuiGraphics g, int x, int y, int h) {
+        g.fill(x, y, x + 1, y + h, BG_DIVIDER);
+    }
+
+    /** 分区标题（左侧色条 + 金色文字）。 */
+    public static void section(GuiGraphics g, Font font, int x, int y, String text) {
+        g.fill(x, y, x + 2, y + font.lineHeight, GOLD);
+        g.drawString(font, text, x + 6, y, GOLD);
+    }
+
+    /**
+     * 滚动条：仅在内容超出可见范围时绘制。
+     *
+     * @param visible 可见行数，用于计算滑块比例
+     */
+    public static void scrollbar(GuiGraphics g, int mx, int my, int x, int y, int h,
+                          int scroll, int maxScroll, int visible) {
+        if (maxScroll <= 0 || h <= 0) return;
+        g.fill(x, y, x + SCROLL_W, y + h, BG_SB_TRACK);
+        int sliderH = Math.max(16, (int) ((float) visible / (maxScroll + visible) * h));
+        sliderH = Math.min(sliderH, h);
+        int sliderY = y + (h - sliderH) * scroll / maxScroll;
+        boolean hover = mx >= x && mx < x + SCROLL_W && my >= sliderY && my < sliderY + sliderH;
+        g.fill(x, sliderY, x + SCROLL_W, sliderY + sliderH, hover ? BG_SB_HOVER : BG_SB);
+    }
+
+    /** 滑块高度：绘制 / 命中判定 / 拖拽共用同一套算法，保证三者一致。 */
+    public static int scrollThumbH(int trackH, int maxScroll, int visible) {
+        return Math.min(trackH, Math.max(16, (int) ((float) visible / (maxScroll + visible) * trackH)));
+    }
+
+    /**
+     * 按鼠标 Y 换算滚动位置：滑块<b>中心跟随鼠标</b>。
+     * <p>
+     * 刻意做成无状态的纯函数：老实现用「抓取偏移」累积（滑块顶到夹取边界后偏移量就失真），
+     * 拖到底再拖回来时滑块会卡住甚至跳回原处 —— 玩家看到的就是「回弹」。
+     */
+    public static int scrollFromMouseY(int mouseY, int trackY, int trackH, int maxScroll, int visible) {
+        if (maxScroll <= 0 || trackH <= 0) return 0;
+        int thumbH = scrollThumbH(trackH, maxScroll, visible);
+        int range = trackH - thumbH;
+        if (range <= 0) return 0;
+        float progress = (mouseY - trackY - thumbH / 2f) / range;
+        return Math.max(0, Math.min(maxScroll, Math.round(progress * maxScroll)));
+    }
+
+    /** 鼠标是否落在滚动条轨道上（左右各放宽 3px，方便点中）。 */
+    public static boolean onScrollbar(int mouseX, int mouseY, int trackX, int trackY, int trackH) {
+        return mouseX >= trackX - 3 && mouseX < trackX + SCROLL_W + 3
+                && mouseY >= trackY - 2 && mouseY < trackY + trackH + 2;
+    }
+
+    /** 分段进度条（耐久 / 权重等），返回填充色。 */
+    public static int bar(GuiGraphics g, int x, int y, int w, int h, float ratio) {
+        g.fill(x, y, x + w, y + h, BG_BAR_TRACK);
+        ratio = Math.max(0f, Math.min(1f, ratio));
+        int color = ratio > 0.5f ? ACCENT : ratio > 0.25f ? GOLD : DANGER;
+        if (ratio > 0f) g.fill(x, y, x + Math.max(1, (int) (w * ratio)), y + h, color);
+        return color;
+    }
+
+    /** 深色浮窗的最大文本宽度（超过自动折行）。 */
+    private static final int TT_MAX_WIDTH = 210;
+    /** 浮窗内边距。 */
+    private static final int TT_PAD = 6;
+
+    /**
+     * 全模组统一的深色浮窗：暗底 + 1px 边 + 顶部强调线，自动折行、避让屏幕边缘。
+     *
+     * <h2>为什么这里又回到自绘</h2>
+     * 原版浮窗是灰底渐变，放在这套深色存储终端界面里像贴了张纸条。这里统一成
+     * 与面板同源的深色底（{@code 0xF2181828}），顶部用调用方传进来的 {@code accent}
+     * 拉一条 1px 强调线，文字用浅色 + 阴影。
+     *
+     * <h2>为什么前后都要 flush</h2>
+     * {@link GuiGraphics} 按 {@code RenderType} 分批：所有 {@code fill} 一批、所有文字一批。
+     * 不先 flush，浮窗背景会跟着「所有背景」那批排在面板文字之前，被文字穿透；
+     * 画完再 flush 一次，后面的内容才不会盖到浮窗上。
+     *
+     * @param accent 顶部强调线颜色（传 0 不画）
+     */
+    public static void tooltip(GuiGraphics g, int mx, int my, List<String> lines, int accent) {
+        if (lines == null || lines.isEmpty()) return;
+        Font font = Minecraft.getInstance().font;
+
+        // 超宽的行先折好（wrap 会保留 § 颜色码）
+        List<String> wrapped = new java.util.ArrayList<>();
+        for (String line : lines) {
+            wrapped.addAll(wrap(font, line == null ? "" : line, TT_MAX_WIDTH));
+        }
+        if (wrapped.isEmpty()) return;
+
+        int textW = 0;
+        for (String line : wrapped) textW = Math.max(textW, font.width(line));
+        int w = textW + TT_PAD * 2;
+        int lineH = font.lineHeight + 2;
+        int h = wrapped.size() * lineH + TT_PAD * 2 - 2;
+
+        var window = Minecraft.getInstance().getWindow();
+        int screenW = window.getGuiScaledWidth();
+        int screenH = window.getGuiScaledHeight();
+        int x = mx + 10;
+        int y = my - 12;
+        if (x + w > screenW - 2) x = mx - w - 6;
+        if (y + h > screenH - 2) y = my - h - 6;
+        x = Math.max(2, Math.min(x, screenW - w - 2));
+        y = Math.max(2, Math.min(y, screenH - h - 2));
+
+        g.flush();
+        // 物品图标是在 z≈100~200 上画的（GuiGraphics#renderItem 自己会抬 z），
+        // 浮窗若留在 z=0 会被图标按深度盖住、只露出底下的深色块。
+        // 这里整体抬到 z=400（原版 tooltip 用的也是这个层级）。
+        g.pose().pushPose();
+        g.pose().translate(0.0F, 0.0F, 400.0F);
+        // 外阴影 → 底 → 边框
+        g.fill(x + 2, y + 2, x + w + 2, y + h + 2, 0x50000000);
+        g.fill(x, y, x + w, y + h, 0xF2181828);
+        g.fill(x, y, x + w, y + 1, 0x40FFFFFF);
+        g.fill(x, y + h - 1, x + w, y + h, 0x80000000);
+        g.fill(x, y, x + 1, y + h, 0x30FFFFFF);
+        g.fill(x + w - 1, y, x + w, y + h, 0x80000000);
+        if (accent != 0) {
+            g.fill(x + 1, y, x + w - 1, y + 1, (accent & 0x00FFFFFF) | 0x60000000);
+        }
+
+        int ty = y + TT_PAD;
+        for (String line : wrapped) {
+            // § 颜色码交给字体渲染器；阴影在深色底上更容易读
+            g.drawString(font, line, x + TT_PAD, ty, PRIMARY, true);
+            ty += lineH;
+        }
+        g.pose().popPose();
+        g.flush();
+    }
+
+    /**
+     * 原版物品浮窗（内容由原版收集：名称 / 附魔 / 词条 / 模组追加说明）。
+     * <p>
+     * 物品提示不重写成自绘浮窗，但仍要前后 {@code flush()}：否则它的<b>背景</b>会落进
+     * 「所有背景」那批、排在界面已有文字的前面，被列表文字压住。
+     * （原版 {@code renderTooltip} 全流程的批次隔离由 {@code GuiGraphicsTooltipMixin} 兜底，
+     * 这里再明确一次，调用点在缩放姿态里也不会错。）
+     */
+    public static void itemTooltip(GuiGraphics g, net.minecraft.world.item.ItemStack stack, int mx, int my) {
+        g.flush();
+        g.renderTooltip(Minecraft.getInstance().font, stack, mx, my);
+        g.flush();
+    }
+
+    /** 原版 Component 浮窗（单段文本，内部换行由原版处理）。 */
+    public static void vanillaTooltip(GuiGraphics g, Component text, int mx, int my) {
+        g.flush();
+        g.renderTooltip(Minecraft.getInstance().font, text, mx, my);
+        g.flush();
+    }
+
+    /** 原版行列表浮窗（已折好行的 {@code FormattedCharSequence}）。 */
+    public static void vanillaTooltip(GuiGraphics g, List<net.minecraft.util.FormattedCharSequence> lines,
+                               int mx, int my) {
+        if (lines == null || lines.isEmpty()) return;
+        g.flush();
+        g.renderTooltip(Minecraft.getInstance().font, lines, mx, my);
+        g.flush();
+    }
+
+    /**
+     * 原版浮窗底框（暗底 + 紫渐变边框），给「不是浮窗但需要压在内容之上」的浮层用，
+     * 例如成就管理器的模组下拉列表 —— 让自绘浮层和浮窗观感统一。
+     * <p>
+     * 底色调成<b>完全不透明</b>：原版浮窗是 94% 不透明，垫在下拉列表上会透出底下的
+     * 列表文字（看起来像「菜单没盖住」），浮层必须实心。
+     */
+    public static void vanillaBackdrop(GuiGraphics g, int x, int y, int w, int h) {
+        g.fill(x, y, x + w, y + h, 0xFF101010);
+        // 原版浮窗边框：上蓝紫 → 下深紫，上下各 1px 渐变
+        g.fillGradient(x, y, x + w, y + 1, 0xFF5000FF, 0xFF28007F);
+        g.fillGradient(x, y + h - 1, x + w, y + h, 0xFF28007F, 0xFF5000FF);
+        g.fill(x, y + 1, x + 1, y + h - 1, 0xFF28007F);
+        g.fill(x + w - 1, y + 1, x + w, y + h - 1, 0xFF28007F);
+    }
+
+    /**
+     * 按像素宽度折行（保留原文换行），中英文通用的逐字符折行，用于浮窗里的长文本。
+     *
+     * <h2>折行时必须把 {@code §} 格式码带到下一行</h2>
+     * 调用点普遍是「前缀一个颜色码 + 一整段文字」（例如 {@code "§7" + 说明}）。
+     * 如果只按字符切，颜色码留在第一行末尾，后面几行就没有任何格式码了 ——
+     * 渲染出来是<b>默认白色</b>，在深色浮窗上看起来像「第二行颜色变了」。
+     * 所以这里跟踪当前生效的颜色与样式，每开一行都重新写一遍。
+     */
+    public static List<String> wrap(Font font, String text, int maxWidth) {
+        List<String> out = new java.util.ArrayList<>();
+        if (text == null || text.isEmpty()) return out;
+        for (String para : text.split("\n", -1)) {
+            if (para.isEmpty()) { out.add(""); continue; }
+
+            StringBuilder color = new StringBuilder();
+            StringBuilder styles = new StringBuilder();
+            StringBuilder line = new StringBuilder();
+            // 本行已有的可见字符数：只有它 > 0 才允许折行，否则「前缀 + 一个超宽字符」会反复空折
+            int visible = 0;
+
+            for (int i = 0; i < para.length(); i++) {
+                char c = para.charAt(i);
+
+                if (c == '§' && i + 1 < para.length()) {
+                    char code = Character.toLowerCase(para.charAt(i + 1));
+                    if ((code >= '0' && code <= '9') || (code >= 'a' && code <= 'f')) {
+                        color.setLength(0);
+                        color.append('§').append(para.charAt(i + 1));
+                    } else if (code == 'r') {
+                        color.setLength(0);
+                        styles.setLength(0);
+                    } else if (code == 'l' || code == 'o' || code == 'n' || code == 'm' || code == 'k') {
+                        if (styles.indexOf("§" + code) < 0) styles.append('§').append(code);
+                    }
+                    line.append(c).append(para.charAt(i + 1));
+                    i++;
+                    continue;
+                }
+
+                if (visible > 0 && font.width(line.toString() + c) > maxWidth) {
+                    out.add(line.toString());
+                    line.setLength(0);
+                    line.append(color).append(styles);
+                    visible = 0;
+                }
+                line.append(c);
+                visible++;
+            }
+            if (visible > 0) out.add(line.toString());
+        }
+        return out;
+    }
+
+    /** 末尾省略号截断。 */
+    public static String ellipsize(Font font, String text, int maxWidth) {
+        if (text == null) return "";
+        if (font.width(text) <= maxWidth) return text;
+        return font.plainSubstrByWidth(text, Math.max(4, maxWidth - font.width("…"))) + "…";
+    }
+
+    /** 数值格式化：整数不带小数，小数最多保留 4 位并去掉尾随 0。 */
+    public static String amount(double v) {
+        if (!Double.isFinite(v)) return String.valueOf(v);
+        if (v == Math.rint(v) && Math.abs(v) < 1e9) return String.valueOf((long) v);
+        String s = String.format(java.util.Locale.ROOT, "%.4f", v);
+        s = s.replaceAll("0+$", "");
+        if (s.endsWith(".")) s = s.substring(0, s.length() - 1);
+        return s;
+    }
+}

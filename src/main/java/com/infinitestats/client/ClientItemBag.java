@@ -1,7 +1,7 @@
 package com.infinitestats.client;
 
 import com.infinitestats.bag.ItemBagProvider;
-import com.infinitestats.util.ItemSort;
+import com.infinitestats.itemedit.ItemSort;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;

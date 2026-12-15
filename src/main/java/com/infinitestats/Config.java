@@ -197,6 +197,9 @@ public final class Config {
     /** 拾取黑名单：命中的物品仍按原版进背包（物品 ID，前缀 {@code #} 表示标签）。 */
     public static ForgeConfigSpec.ConfigValue<List<? extends String>> ITEM_BAG_PICKUP_BLACKLIST;
 
+    /** 「自动吸液」开关生效时，以玩家为中心扫描液体源方块的半径（格）。 */
+    public static ForgeConfigSpec.IntValue ITEM_BAG_FLUID_AUTO_SUCK_RADIUS;
+
     /** true = 开启「中转站」：RS 网络与 BD 维度网络按玩家配对，互相能看见、能取对方的物品。 */
     public static ForgeConfigSpec.BooleanValue STORAGE_RELAY_ENABLED;
 
@@ -675,6 +678,11 @@ public final class Config {
                 .comment("拾取黑名单：这些物品即使解锁了背包也仍然按原版进物品栏。",
                          "物品 ID 用 minecraft:diamond 这种写法；以 # 开头表示物品标签，如 #minecraft:coals。")
                 .defineList("itemBagPickupBlacklist", List.<String>of(), o -> o instanceof String);
+        ITEM_BAG_FLUID_AUTO_SUCK_RADIUS = builder
+                .comment("「自动吸液」开关（无尽背包 → 液体页）开启时，以玩家为中心吸取周围液体源方块的半径（格）。",
+                         "只吸液体源方块（流动液体不吸，避免凭空刷液），每个源方块按 1000 mB 收进液体账本；",
+                         "扫描范围是边长 2×半径+1 的立方体，半径越大一次覆盖的地方越多。")
+                .defineInRange("itemBagFluidAutoSuckRadius", 6, 1, 16);
         STORAGE_RELAY_ENABLED = builder
                 .comment("是否开启「中转站」：让 RS（精致存储）与 BD（维度网络）互相看见对方的物品。",
                          "开启后（默认），玩家身上的 BD 维度网络与已绑定的 RS 无线终端所指向的网络自动配对：",

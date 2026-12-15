@@ -1,5 +1,65 @@
 # 更新日志 (Changelog)
 
+## [3.16.0] - 2026-12-15
+
+### 新增
+
+- **无尽背包「自动吸液」开关**：液体页新增「自吸：开 / 关」按钮（与「补料」开关同一套保存与同步机制，默认关、随玩家存档）。
+  开启后每 0.5 秒扫描玩家周围（半径取自配置 `ItemBag.itemBagFluidAutoSuckRadius`，默认 6 格，可设 1~16），
+  把范围内的液体源方块按 1000 mB / 个收进无尽背包的液体账本并移除方块；每次最多吸 16 个（优先离玩家最近的），
+  只吸纯液体源方块（`LiquidBlock` / 流体默认液体方块），流动液体、含水方块与海带等一律跳过。
+- 新增配置项 `ItemBag.itemBagFluidAutoSuckRadius`（自动吸液半径，格），中英文配置名称同步补齐。
+
+### 修改
+
+- `PlayerStats` 新增 `fluidAutoSuck` 开关字段，纳入存档读写、玩家克隆复制、属性快照与增量同步；
+  `SyncStatsPacket` / `StatsDeltaPacket` 同步增加该字段，`ItemBagActionPacket` 新增 `TOGGLE_FLUID_AUTO_SUCK` 动作。
+- `UtilityHandler` 每 tick 接入 `FluidAutoSuck`；开关关闭、背包属性未解锁、玩家死亡或旁观时不生效。
+- 协议版本 `51 → 52`；README 功能说明与版本号同步更新。
+
+## [3.15.0] - 2026-12-15
+
+### 新增
+
+- **无尽背包收容液体**：`ItemBag` 新增液体账本（按「流体 + NBT」去重、数量用 `long` 存 mB、无上限、随玩家存档落盘）；
+  打开背包界面标题栏的来源标签新增第三个「液体」页，显示背包里收容的每一种液体（带流体贴图染色图标、总量角标、
+  名称 / 来源模组 / mB 与桶数换算的悬停提示，支持多词与 `@模组` 搜索，按名称排序）。
+- **液体收容入口**：液体页的「吸液」按钮或右键网格 = 把光标上流体容器里的液体吸进背包，容器自动变成空容器
+  （原版水 / 岩浆 / 牛奶 / 细雪桶与模组桶，以及实现 Forge `IFluidHandlerItem` 的模组储罐 / 流体单元通用；
+  多槽容器循环吸空）。
+- **液体取出**：左键液体格子取 1000 mB —— 光标拿着流体容器就灌进去，空手时自动接成对应流体桶
+  （该流体没有桶物品时提示需要手持容器）；Shift / Ctrl+左键尽量灌满光标容器；批量容器堆叠时多余的容器自动退回物品栏。
+- **其他模组的特殊物品**：背包物品列表与操作模板的网络同步改为发送完整 NBT（含 ForgeCaps），
+  不再走 Forge 的 `getShareTag` 精简数据 —— 带 Capability、自定义同步标签、不可堆叠或大数量 NBT 的模组物品
+  在背包里显示完整、点击取出能精确匹配，不再出现「提示缺数据 / 点了取不出来」。
+- 新增中英文界面与提示文本（液体标签、吸液提示、液体数量与错误提示）。
+
+### 修改
+
+- `SyncItemBagPacket` / `ItemBagActionPacket` / `SwipeWithdrawPacket` 的物品原型与模板统一改走 `BagCodec`
+  完整 NBT 编解码；同步批次上限从 200 条降为 100 条，避免完整 NBT 撑大单包。
+- 新增 `SyncBagFluidPacket` 分包同步液体账本；`ItemBagProvider` 新增 `SOURCE_FLUID` 来源编号；
+  `ItemBagActionPacket` 增加流体模板字段与 `REQUEST_FLUID / WITHDRAW_FLUID / DRAIN_CARRIED_FLUID` 三个动作。
+- 协议版本 `50 → 51`。
+
+### 修复
+
+- 带 Capability 的模组物品经背包同步到客户端时丢失 ForgeCaps / 精简标签，导致显示缺数据、点击取不出来或匹配失败的隐患。
+- 液体账本随 `ItemBag` 存档读写与 `copyFrom` 一起搬运，死亡重生、换维度与退出重进后不丢。
+
+## [3.14.1] - 2026-12-15
+
+### 修改
+
+- 项目结构整理（纯内部重构，无玩法变化、协议版本仍为 50）。
+- `NetworkHandler` 内嵌的 49 个数据包类按领域拆到 `network/packet/` 下的 `stats / furnace / bag / entity / crafting / world / storage` 分包，
+  `NetworkHandler` 只保留注册表与同步辅助方法，注册顺序与数据包 ID 保持不变。
+- `client` 包按职责分层：界面移入 `client/screen/`、HUD 与扫描移入 `client/overlay/`、
+  公用控件与工具移入 `client/ui/`、渲染辅助移入 `client/render/`。
+- `util` 中的领域逻辑归位：生物面板相关的 `EntityPanelActions / EntityPanelToggles / EntityPanelWand`
+  移入 `entitypanel` 包，物品编辑相关的 `ItemEditUtil / ItemSearch / ItemSort / ItemCategory` 移入 `itemedit` 包。
+- 删除 `NetworkHandler` 中 4 个已无调用方的成就兼容包装类（实际实现一直在 `AchievementPackets`）。
+
 ## [3.14.0] - 2026-12-15
 
 ### 🛡️ 闪避 / 格挡成功后也触发伤害反射

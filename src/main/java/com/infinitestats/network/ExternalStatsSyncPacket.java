@@ -8,6 +8,7 @@ import net.minecraftforge.network.NetworkEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
+import com.infinitestats.client.screen.StatsScreen;
 
 /**
  * 外部属性列表同步（服务端 → 客户端）。
@@ -73,7 +74,7 @@ public final class ExternalStatsSyncPacket {
                         .ifPresent(com.infinitestats.stats.PlayerStats::refreshFeatureMode);
             }
             // 面板正开着（多人游戏里管理员热重扫）时立刻重建列表，否则要重开才看得到
-            if (minecraft.screen instanceof com.infinitestats.client.StatsScreen screen) {
+            if (minecraft.screen instanceof com.infinitestats.client.screen.StatsScreen screen) {
                 screen.reloadExternalStats();
             }
         });

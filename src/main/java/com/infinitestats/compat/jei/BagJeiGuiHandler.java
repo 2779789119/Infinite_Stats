@@ -1,6 +1,6 @@
 package com.infinitestats.compat.jei;
 
-import com.infinitestats.client.ItemBagScreen;
+import com.infinitestats.client.screen.ItemBagScreen;
 import mezz.jei.api.gui.handlers.IGuiProperties;
 import mezz.jei.api.gui.handlers.IScreenHandler;
 import net.minecraft.client.gui.screens.Screen;

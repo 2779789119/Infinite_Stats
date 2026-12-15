@@ -51,6 +51,8 @@ public final class SyncStatsPacket {
     private boolean gridAutoRefill;
     /** 打开箱子这类容器时是否自动把容器物品收进无尽背包 */
     private boolean containerAutoDeposit;
+    /** 是否自动吸取玩家周围的液体源方块 */
+    private boolean fluidAutoSuck;
 
     /**
      * 从快照创建
@@ -82,6 +84,7 @@ public final class SyncStatsPacket {
         this.craftingAutoRefill = snapshot.craftingAutoRefill;
         this.gridAutoRefill = snapshot.gridAutoRefill;
         this.containerAutoDeposit = snapshot.containerAutoDeposit;
+        this.fluidAutoSuck = snapshot.fluidAutoSuck;
     }
 
     /**
@@ -173,6 +176,8 @@ public final class SyncStatsPacket {
         this.gridAutoRefill = buf.readableBytes() > 0 ? buf.readBoolean() : true;
         // 老服务端不发这个字节：容器自动存入默认关
         this.containerAutoDeposit = buf.readableBytes() > 0 && buf.readBoolean();
+        // 老服务端不发这个字节：自动吸液默认关
+        this.fluidAutoSuck = buf.readableBytes() > 0 && buf.readBoolean();
     }
 
     /**
@@ -261,6 +266,8 @@ public final class SyncStatsPacket {
         buf.writeBoolean(msg.gridAutoRefill);
         // 容器自动存入开关
         buf.writeBoolean(msg.containerAutoDeposit);
+        // 自动吸取周围液体开关
+        buf.writeBoolean(msg.fluidAutoSuck);
     }
 
     /**
@@ -306,7 +313,8 @@ public final class SyncStatsPacket {
                         msg.attackEffectAmplifierTarget,
                         msg.craftingAutoRefill,
                         msg.gridAutoRefill,
-                        msg.containerAutoDeposit
+                        msg.containerAutoDeposit,
+                        msg.fluidAutoSuck
                 );
                 stats.restoreFromSnapshot(snapshot);
             });
@@ -343,7 +351,8 @@ public final class SyncStatsPacket {
                 attackEffectAmplifierTarget,
                 craftingAutoRefill,
                 gridAutoRefill,
-                containerAutoDeposit
+                containerAutoDeposit,
+                fluidAutoSuck
         );
     }
 }

@@ -237,6 +237,15 @@ public class PlayerStats {
      */
     private boolean containerAutoDeposit = false;
 
+    /**
+     * 是否自动吸取玩家周围的液体源方块（默认关）。
+     * <p>
+     * 在无尽背包界面的「液体」页切换；开启后由 {@code FluidAutoSuck} 定时扫描玩家周围，
+     * 把液体源方块收进液体账本并移除方块。只吸源方块（不吸流动液体，避免凭空刷液），
+     * 扫描半径由配置 {@code ItemBag.itemBagFluidAutoSuckRadius} 控制。
+     */
+    private boolean fluidAutoSuck = false;
+
     // 收藏的属性 ID 集合
     private final Set<String> favorites = new HashSet<>();
 
@@ -507,6 +516,15 @@ public class PlayerStats {
 
     public void setContainerAutoDepositEnabled(boolean enabled) {
         this.containerAutoDeposit = enabled;
+    }
+
+    /** 是否自动吸取玩家周围的液体源方块。 */
+    public boolean isFluidAutoSuckEnabled() {
+        return fluidAutoSuck;
+    }
+
+    public void setFluidAutoSuckEnabled(boolean enabled) {
+        this.fluidAutoSuck = enabled;
     }
 
     // ========== 收藏 ==========
@@ -1611,6 +1629,8 @@ public class PlayerStats {
         tag.putBoolean("gridAutoRefill", gridAutoRefill);
         // 容器自动存入开关（默认关，老存档读不到键时保持关闭）
         tag.putBoolean("containerAutoDeposit", containerAutoDeposit);
+        // 自动吸取周围液体开关（默认关，老存档读不到键时保持关闭）
+        tag.putBoolean("fluidAutoSuck", fluidAutoSuck);
 
         // 序列化各功能的存储优先级（作用域 → 存储键列表）
         CompoundTag priorityTag = new CompoundTag();
@@ -1811,6 +1831,8 @@ public class PlayerStats {
         gridAutoRefill = !tag.contains("gridAutoRefill") || tag.getBoolean("gridAutoRefill");
         // 容器自动存入默认关：老存档没有这个键时不能替玩家打开
         containerAutoDeposit = tag.contains("containerAutoDeposit") && tag.getBoolean("containerAutoDeposit");
+        // 自动吸液默认关：老存档没有这个键时不能替玩家打开
+        fluidAutoSuck = tag.contains("fluidAutoSuck") && tag.getBoolean("fluidAutoSuck");
 
         // 反序列化各功能的存储优先级；老存档只有 autoDepositPriority，迁移成自动入库作用域
         networkPriorities.clear();
@@ -1937,6 +1959,7 @@ public class PlayerStats {
         this.craftingAutoRefill = other.craftingAutoRefill;
         this.gridAutoRefill = other.gridAutoRefill;
         this.containerAutoDeposit = other.containerAutoDeposit;
+        this.fluidAutoSuck = other.fluidAutoSuck;
         this.favorites.clear();
         this.favorites.addAll(other.favorites);
         // 死亡不掉落暂存的物品必须随玩家实体克隆一起带走，否则重生后就找不回来了
@@ -1994,7 +2017,8 @@ public class PlayerStats {
                 attackEffectAmplifierTarget,
                 craftingAutoRefill,
                 gridAutoRefill,
-                containerAutoDeposit
+                containerAutoDeposit,
+                fluidAutoSuck
         );
     }
 
@@ -2065,6 +2089,7 @@ public class PlayerStats {
         if (craftingAutoRefill != prev.craftingAutoRefill) d.craftingAutoRefill = craftingAutoRefill;
         if (gridAutoRefill != prev.gridAutoRefill) d.gridAutoRefill = gridAutoRefill;
         if (containerAutoDeposit != prev.containerAutoDeposit) d.containerAutoDeposit = containerAutoDeposit;
+        if (fluidAutoSuck != prev.fluidAutoSuck) d.fluidAutoSuck = fluidAutoSuck;
 
         return d;
     }
@@ -2111,7 +2136,8 @@ public class PlayerStats {
                     d.attackEffectAmplifierTarget != null ? d.attackEffectAmplifierTarget : attackEffectAmplifierTarget,
                     d.craftingAutoRefill != null ? d.craftingAutoRefill : craftingAutoRefill,
                     d.gridAutoRefill != null ? d.gridAutoRefill : gridAutoRefill,
-                    d.containerAutoDeposit != null ? d.containerAutoDeposit : containerAutoDeposit
+                    d.containerAutoDeposit != null ? d.containerAutoDeposit : containerAutoDeposit,
+                    d.fluidAutoSuck != null ? d.fluidAutoSuck : fluidAutoSuck
             ));
             return;
         }
@@ -2157,6 +2183,7 @@ public class PlayerStats {
         if (d.craftingAutoRefill != null) craftingAutoRefill = d.craftingAutoRefill;
         if (d.gridAutoRefill != null) gridAutoRefill = d.gridAutoRefill;
         if (d.containerAutoDeposit != null) containerAutoDeposit = d.containerAutoDeposit;
+        if (d.fluidAutoSuck != null) fluidAutoSuck = d.fluidAutoSuck;
 
         invalidateCache();
     }
@@ -2262,6 +2289,7 @@ public class PlayerStats {
         this.craftingAutoRefill = snapshot.craftingAutoRefill;
         this.gridAutoRefill = snapshot.gridAutoRefill;
         this.containerAutoDeposit = snapshot.containerAutoDeposit;
+        this.fluidAutoSuck = snapshot.fluidAutoSuck;
         invalidateCache();
     }
 
@@ -2312,6 +2340,8 @@ public class PlayerStats {
         public final boolean gridAutoRefill;
         /** 打开箱子这类容器时是否自动把容器物品收进无尽背包 */
         public final boolean containerAutoDeposit;
+        /** 是否自动吸取玩家周围的液体源方块 */
+        public final boolean fluidAutoSuck;
 
         public StatsSnapshot(long level, long experience, long availablePoints,
                 long lastReviveTime, int passiveTickCounter,
@@ -2326,7 +2356,7 @@ public class PlayerStats {
                 int attackEffectDurationSelf, int attackEffectAmplifierSelf,
                 int attackEffectDurationTarget, int attackEffectAmplifierTarget,
                 boolean craftingAutoRefill, boolean gridAutoRefill,
-                boolean containerAutoDeposit) {
+                boolean containerAutoDeposit, boolean fluidAutoSuck) {
             this.level = level;
             this.experience = experience;
             this.availablePoints = availablePoints;
@@ -2354,6 +2384,7 @@ public class PlayerStats {
             this.craftingAutoRefill = craftingAutoRefill;
             this.gridAutoRefill = gridAutoRefill;
             this.containerAutoDeposit = containerAutoDeposit;
+            this.fluidAutoSuck = fluidAutoSuck;
         }
     }
 
@@ -2398,6 +2429,7 @@ public class PlayerStats {
         public Boolean craftingAutoRefill;
         public Boolean gridAutoRefill;
         public Boolean containerAutoDeposit;
+        public Boolean fluidAutoSuck;
 
         /** 是否没有任何变化（全量包恒为 false）。 */
         public boolean isEmpty() {
@@ -2412,7 +2444,8 @@ public class PlayerStats {
                     && attackSelf == null && attackTarget == null
                     && attackEffectDurationSelf == null && attackEffectAmplifierSelf == null
                     && attackEffectDurationTarget == null && attackEffectAmplifierTarget == null
-                    && craftingAutoRefill == null && gridAutoRefill == null && containerAutoDeposit == null;
+                    && craftingAutoRefill == null && gridAutoRefill == null && containerAutoDeposit == null
+                    && fluidAutoSuck == null;
         }
 
         /** 打包全部字段（登录 / 重生首次推送）。 */
@@ -2445,6 +2478,7 @@ public class PlayerStats {
             d.craftingAutoRefill = s.craftingAutoRefill;
             d.gridAutoRefill = s.gridAutoRefill;
             d.containerAutoDeposit = s.containerAutoDeposit;
+            d.fluidAutoSuck = s.fluidAutoSuck;
             return d;
         }
     }

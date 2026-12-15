@@ -16,7 +16,7 @@ import com.infinitestats.network.NetworkHandler;
 import com.infinitestats.stats.PlayerStats;
 import com.infinitestats.stats.PlayerStatsProvider;
 import com.infinitestats.stats.StatType;
-import com.infinitestats.util.EntityPanelWand;
+import com.infinitestats.entitypanel.EntityPanelWand;
 import com.infinitestats.util.diag.Diag;
 import com.infinitestats.util.diag.Outcome;
 import net.minecraft.core.BlockPos;
