@@ -50,7 +50,7 @@ import java.util.Map;
 public class PortableInfuserScreen extends AbstractContainerScreen<PortableInfuserMenu> {
 
     // ===== 总尺寸与配色（沿用随身工具面板那套深色扁平风） =====
-    private static final int GUI_W = 248;
+    private static final int GUI_W = 316;
     private static final int GUI_H = 266;
     private static final int BG_PANEL = 0xE81A1A2E;
     private static final int BORDER_COLOR = 0x403B82F6;
@@ -87,6 +87,24 @@ public class PortableInfuserScreen extends AbstractContainerScreen<PortableInfus
     private static final int BTN_H = 20;
     private static final int INFO_Y = 165;
 
+    // ===== 左侧：步长 / 清空 =====
+    private static final int STEP_X = 2;
+    private static final int STEP_Y = 52;
+    private static final int STEP_W = 40;
+    private static final int STEP_H = 16;
+    private static final int CLEAR_Y = 72;
+    /** 每次点击调整的等级数（循环切换）。 */
+    private static final int[] STEP_VALUES = {1, 5, 10, 50, 100};
+
+    // ===== 右侧：预设栏 =====
+    private static final int PRESET_X = 248;
+    private static final int PRESET_W = 62;
+    private static final int PRESET_HEADER_Y = 26;
+    private static final int PRESET_Y = 42;
+    private static final int PRESET_ROW_H = 20;
+    private static final int PRESET_ROWS = InfuserPresets.MAX_PER_ITEM;
+    private static final int PRESET_SAVE_Y = 146;
+
     /** 当前选择：目标等级（0 = 不附 / 拆掉）。缺省即 0。 */
     private final Map<Enchantment, Integer> selection = new LinkedHashMap<>();
     /** 当前物品可选的附魔（顺序固定，不随选择变化，见 PortableInfuser#applicable）。 */
@@ -95,11 +113,22 @@ public class PortableInfuserScreen extends AbstractContainerScreen<PortableInfus
     private ItemStack cachedItem = ItemStack.EMPTY;
     private int scroll;
     private PortableInfuser.Payment payment = PortableInfuser.Payment.LEVELS;
+    /** 当前步长下标（{@link #STEP_VALUES}）。 */
+    private int stepIndex;
 
     private Button applyButton;
     private Button repairButton;
     private Button recycleButton;
     private Button paymentButton;
+    private Button stepButton;
+    private Button clearButton;
+    private Button presetSaveButton;
+
+    /** 「清空附魔」二次确认：上一次点击的时间（0 = 未待确认）。 */
+    private long clearArmedAt;
+    /** 预设删除二次确认：待确认的下标与时间。 */
+    private int presetDeleteArmed = -1;
+    private long presetDeleteArmedAt;
 
     public PortableInfuserScreen(PortableInfuserMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
@@ -156,6 +185,22 @@ public class PortableInfuserScreen extends AbstractContainerScreen<PortableInfus
                     : PortableInfuser.Payment.LEVELS;
             refreshWidgets();
         }).bounds(leftPos + GUI_W - 96, topPos + 4, 92, 18).build());
+
+        // 左侧：调整步长 / 清空全部附魔（二次确认）
+        stepButton = addRenderableWidget(Button.builder(stepLabel(), b -> {
+            stepIndex = (stepIndex + 1) % STEP_VALUES.length;
+            playClick();
+            refreshWidgets();
+        }).bounds(leftPos + STEP_X, topPos + STEP_Y, STEP_W, STEP_H)
+                .tooltip(Tooltip.create(text("step_tip"))).build());
+        clearButton = addRenderableWidget(Button.builder(text("clear"), b -> onClearPressed())
+                .bounds(leftPos + STEP_X, topPos + CLEAR_Y, STEP_W, STEP_H)
+                .tooltip(Tooltip.create(text("clear_tip"))).build());
+
+        // 右侧：保存当前选择为预设
+        presetSaveButton = addRenderableWidget(Button.builder(text("preset_save"), b -> savePreset())
+                .bounds(leftPos + PRESET_X, topPos + PRESET_SAVE_Y, PRESET_W, 16)
+                .tooltip(Tooltip.create(text("preset_save_tip"))).build());
     }
 
     // ===== 状态维护 =====
@@ -171,6 +216,9 @@ public class PortableInfuserScreen extends AbstractContainerScreen<PortableInfus
             this.selection.put(enchantment, current.getOrDefault(enchantment, 0));
         }
         this.scroll = 0;
+        // 换了物品，正在等确认的删除 / 清空都按新物品重来，别误删别的物品的预设
+        this.presetDeleteArmed = -1;
+        this.clearArmedAt = 0L;
     }
 
     @Override
@@ -213,6 +261,116 @@ public class PortableInfuserScreen extends AbstractContainerScreen<PortableInfus
                     ? text("recycle_tip", PortableInfuser.priceText(payment, refund))
                     : text("recycle_none")));
         }
+
+        // 左侧步长 / 清空：清空要在「有附魔可拆」或「已经点过一次等确认」时才亮
+        if (stepButton != null) stepButton.setMessage(stepLabel());
+        if (clearButton != null) {
+            boolean armed = clearArmedActive();
+            clearButton.setMessage(text(armed ? "clear_armed" : "clear"));
+            clearButton.active = armed || selectedAny() || !currentEnchantments().isEmpty();
+        }
+        // 右侧保存：没有选择 / 物品为空 / 已经存满时置灰
+        if (presetSaveButton != null) {
+            boolean hasSelection = false;
+            for (Integer level : selection.values()) {
+                if (level != null && level > 0) {
+                    hasSelection = true;
+                    break;
+                }
+            }
+            presetSaveButton.active = hasSelection && !inputItem().isEmpty()
+                    && InfuserPresets.forItem(itemId()).size() < InfuserPresets.MAX_PER_ITEM;
+        }
+    }
+
+    private Component stepLabel() {
+        return text("step", STEP_VALUES[stepIndex % STEP_VALUES.length]);
+    }
+
+    private int step() {
+        return STEP_VALUES[stepIndex % STEP_VALUES.length];
+    }
+
+    /** 附魔台槽里物品的注册名（预设按它分组），空槽返回空串。 */
+    private String itemId() {
+        ItemStack item = inputItem();
+        if (item.isEmpty()) return "";
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(item.getItem());
+        return id == null ? "" : id.toString();
+    }
+
+    private boolean clearArmedActive() {
+        return clearArmedAt > 0L && System.currentTimeMillis() - clearArmedAt <= 2500L;
+    }
+
+    /** 选择表里是否还有 &gt; 0 的条目（用于判断「清空」按钮亮不亮）。 */
+    private boolean selectedAny() {
+        for (Integer level : selection.values()) {
+            if (level != null && level > 0) return true;
+        }
+        return false;
+    }
+
+    private void playClick() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.getSoundManager() != null) {
+            mc.getSoundManager().play(
+                    net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(
+                            net.minecraft.sounds.SoundEvents.UI_BUTTON_CLICK, 1.0F));
+        }
+    }
+
+    private boolean presetDeleteArmedActive(int index) {
+        return presetDeleteArmed == index
+                && System.currentTimeMillis() - presetDeleteArmedAt <= 2500L;
+    }
+
+    /** 清空附魔：第一次点击进入确认，2.5 秒内再点一次才真正提交（拆掉后按差额退还）。 */
+    private void onClearPressed() {
+        if (currentEnchantments().isEmpty() && !selectedAny()) return;
+        long now = System.currentTimeMillis();
+        if (!clearArmedActive()) {
+            clearArmedAt = now;
+            message(text("clear_confirm"));
+            refreshWidgets();
+            return;
+        }
+        clearArmedAt = 0L;
+        // 待提交的选择也一并归零：按钮语义就是「全部清空」，别留下还没结算的加号
+        for (Enchantment enchantment : enchantments) {
+            selection.put(enchantment, 0);
+        }
+        Map<Enchantment, Integer> payload = new LinkedHashMap<>();
+        for (Enchantment enchantment : currentEnchantments().keySet()) {
+            payload.put(enchantment, 0);
+        }
+        if (!payload.isEmpty()) {
+            boolean points = payment == PortableInfuser.Payment.POINTS;
+            NetworkHandler.CHANNEL.sendToServer(NetworkHandler.InfuserActionPacket.enchant(points, payload));
+        }
+        playClick();
+        refreshWidgets();
+    }
+
+    private void savePreset() {
+        String id = itemId();
+        Map<Enchantment, Integer> chosen = new LinkedHashMap<>();
+        for (Map.Entry<Enchantment, Integer> entry : selection.entrySet()) {
+            if (entry.getValue() != null && entry.getValue() > 0) chosen.put(entry.getKey(), entry.getValue());
+        }
+        int result = InfuserPresets.save(id, chosen);
+        message(switch (result) {
+            case 0 -> text("preset_saved");
+            case 1 -> text("preset_full");
+            default -> text("preset_empty_selection");
+        });
+        playClick();
+        refreshWidgets();
+    }
+
+    private void message(Component text) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null) mc.player.displayClientMessage(text, true);
     }
 
     /** 钱包够不够（界面只做按钮灰显；真正结算在服务端）。突破后金额可以很大，故用 long。 */
@@ -287,8 +445,57 @@ public class PortableInfuserScreen extends AbstractContainerScreen<PortableInfus
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (handlePresetClick(mouseX, mouseY, button)) return true;
         if (handleListClick(mouseX, mouseY, button)) return true;
         return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    /** 预设栏：左键套用当前物品，右键删除（2.5 秒内再右键一次确认）。 */
+    private boolean handlePresetClick(double mouseX, double mouseY, int button) {
+        double x = mouseX - leftPos;
+        double y = mouseY - topPos;
+        if (x < PRESET_X || x > PRESET_X + PRESET_W) return false;
+        if (y < PRESET_Y || y >= PRESET_Y + PRESET_ROWS * PRESET_ROW_H) return false;
+
+        int index = (int) ((y - PRESET_Y) / PRESET_ROW_H);
+        List<InfuserPresets.Preset> presets = InfuserPresets.forItem(itemId());
+        if (index < 0 || index >= presets.size()) return true; // 空格子也吞掉，别透给后面的控件
+
+        if (button == 1) {
+            if (presetDeleteArmedActive(index)) {
+                presetDeleteArmed = -1;
+                InfuserPresets.remove(itemId(), index);
+                message(text("preset_deleted"));
+                playClick();
+            } else {
+                presetDeleteArmed = index;
+                presetDeleteArmedAt = System.currentTimeMillis();
+                message(text("preset_delete_confirm", index + 1));
+            }
+            return true;
+        }
+        if (button == 0) {
+            applyPreset(presets.get(index));
+            playClick();
+            return true;
+        }
+        return true;
+    }
+
+    /** 套用预设：它是一套完整配置 —— 没列进去的附魔先归零，列进去的按当前上限夹一遍。 */
+    private void applyPreset(InfuserPresets.Preset preset) {
+        if (inputItem().isEmpty()) return;
+        Map<Enchantment, Integer> target = InfuserPresets.resolved(preset, this::capOf);
+        for (Enchantment enchantment : enchantments) {
+            selection.put(enchantment, 0);
+        }
+        for (Map.Entry<Enchantment, Integer> entry : target.entrySet()) {
+            if (enchantments.contains(entry.getKey())) {
+                selection.put(entry.getKey(), entry.getValue());
+            }
+        }
+        refreshWidgets();
+        message(text("preset_applied"));
     }
 
     private boolean handleListClick(double mouseX, double mouseY, int button) {
@@ -327,6 +534,9 @@ public class PortableInfuserScreen extends AbstractContainerScreen<PortableInfus
      * 按住 Shift 是「跳到两端」：未解锁时那一端就是整合包满级（例如锋利 9）；
      * 解锁后上限是 int 上限（21 亿），真跳过去既付不起也没意义，所以仍然只跳到<b>原版满级</b>，
      * 想再往上就继续点 {@code >}。
+     * <p>
+     * 不带 Shift 时每次调整一个<b>步长</b>（左侧「步长」按钮循环 1 / 5 / 10 / 50 / 100），
+     * 想一次加很多级不用连点几十下。
      */
     private void adjust(Enchantment enchantment, boolean increase, boolean extreme) {
         int now = selection.getOrDefault(enchantment, 0);
@@ -336,10 +546,10 @@ public class PortableInfuserScreen extends AbstractContainerScreen<PortableInfus
             int full = unlimited() ? enchantment.getMaxLevel() : max;
             next = increase ? Math.max(now, full) : 0;
         } else if (increase) {
-            // 已经在上限时不再 +1：int 上限下 now + 1 会翻成负数
-            next = now >= max ? max : now + 1;
+            // 一次加一个步长（1 / 5 / 10 / 50 / 100，左侧按钮切换），并夹在上限内
+            next = (int) Math.min(max, (long) now + step());
         } else {
-            next = Math.max(0, now - 1);
+            next = (int) Math.max(0L, (long) now - step());
         }
         if (next == now) return;
         selection.put(enchantment, next);
@@ -390,6 +600,7 @@ public class PortableInfuserScreen extends AbstractContainerScreen<PortableInfus
         }
 
         drawScrollbar(gfx, x0, y0);
+        drawPresetColumn(gfx, x0, y0, mouseX, mouseY);
 
         // 槽位描边（物品槽 + 背包 + 快捷栏）：自绘背景，所以原版槽位贴图没有了，边框得自己补
         drawSlotFrame(gfx, x0 + PortableInfuserMenu.ITEM_SLOT_X, y0 + PortableInfuserMenu.ITEM_SLOT_Y);
@@ -404,8 +615,26 @@ public class PortableInfuserScreen extends AbstractContainerScreen<PortableInfus
         }
     }
 
-    private void drawScrollbar(GuiGraphics gfx, int x0, int y0) {
-        int total = enchantments.size();
+    /** 预设栏底板与行高亮（文字在 renderLabels 里画，和清单同一层）。 */
+    private void drawPresetColumn(GuiGraphics gfx, int x0, int y0, int mouseX, int mouseY) {
+        List<InfuserPresets.Preset> presets = InfuserPresets.forItem(itemId());
+        gfx.fill(x0 + PRESET_X - 2, y0 + PRESET_Y - 2,
+                x0 + PRESET_X + PRESET_W + 2, y0 + PRESET_Y + PRESET_ROWS * PRESET_ROW_H + 2,
+                PANEL_INSET);
+        for (int i = 0; i < PRESET_ROWS; i++) {
+            int y = y0 + PRESET_Y + i * PRESET_ROW_H;
+            boolean exists = i < presets.size();
+            boolean hover = exists
+                    && mouseX >= x0 + PRESET_X && mouseX < x0 + PRESET_X + PRESET_W
+                    && mouseY >= y && mouseY < y + PRESET_ROW_H - 2;
+            int color = presetDeleteArmedActive(i) ? 0x60FF6B6B
+                    : hover ? 0x50FFFFFF
+                    : exists ? 0x20FFFFFF : 0x10FFFFFF;
+            gfx.fill(x0 + PRESET_X, y, x0 + PRESET_X + PRESET_W, y + PRESET_ROW_H - 2, color);
+        }
+    }
+
+    private void drawScrollbar(GuiGraphics gfx, int x0, int y0) {        int total = enchantments.size();
         if (total <= VISIBLE_ROWS) return;
         int trackX = x0 + LIST_X + LIST_W - 4;
         gfx.fill(trackX, y0 + LIST_Y + 1, trackX + 3, y0 + LIST_Y + LIST_H - 1, 0x40FFFFFF);
@@ -431,6 +660,19 @@ public class PortableInfuserScreen extends AbstractContainerScreen<PortableInfus
     @Override
     protected void renderLabels(GuiGraphics gfx, int mouseX, int mouseY) {
         gfx.drawString(font, title, 8, 10, TEXT_TITLE, false);
+
+        // 右侧预设栏：标题 + 每一套预设（内容看悬停提示）
+        gfx.drawString(font, text("preset_title"), PRESET_X, PRESET_HEADER_Y, TEXT_DIM, false);
+        List<InfuserPresets.Preset> presets = InfuserPresets.forItem(itemId());
+        for (int i = 0; i < PRESET_ROWS; i++) {
+            int y = PRESET_Y + i * PRESET_ROW_H;
+            if (i < presets.size()) {
+                gfx.drawString(font, text("preset_row", i + 1), PRESET_X + 4, y + 5,
+                        presetDeleteArmedActive(i) ? TEXT_LACK : TEXT_NORMAL, false);
+            } else if (i == 0) {
+                gfx.drawString(font, text("preset_none"), PRESET_X + 4, y + 5, TEXT_DIM, false);
+            }
+        }
 
         ItemStack item = inputItem();
         if (item.isEmpty() || enchantments.isEmpty()) {
@@ -496,6 +738,32 @@ public class PortableInfuserScreen extends AbstractContainerScreen<PortableInfus
         // 放进槽里的物品悬停时就不会像原版那样弹出提示框。
         this.renderTooltip(gfx, mouseX, mouseY);
         renderRowTooltip(gfx, mouseX, mouseY);
+        renderPresetTooltip(gfx, mouseX, mouseY);
+    }
+
+    /** 悬停预设行：列出这套预设包含的附魔与等级。 */
+    private void renderPresetTooltip(GuiGraphics gfx, int mouseX, int mouseY) {
+        double x = mouseX - leftPos;
+        double y = mouseY - topPos;
+        if (x < PRESET_X || x > PRESET_X + PRESET_W) return;
+        if (y < PRESET_Y || y >= PRESET_Y + PRESET_ROWS * PRESET_ROW_H) return;
+
+        int index = (int) ((y - PRESET_Y) / PRESET_ROW_H);
+        List<InfuserPresets.Preset> presets = InfuserPresets.forItem(itemId());
+        if (index < 0 || index >= presets.size()) return;
+
+        List<Component> tooltip = new ArrayList<>();
+        tooltip.add(text("preset_row", index + 1));
+        for (String line : InfuserPresets.describe(presets.get(index))) {
+            tooltip.add(Component.literal(line));
+        }
+        tooltip.add(Component.literal("§8" + text("preset_row_hint").getString()));
+
+        List<FormattedCharSequence> lines = new ArrayList<>();
+        for (Component line : tooltip) {
+            lines.addAll(font.split(line, 220));
+        }
+        gfx.renderTooltip(font, lines, mouseX, mouseY);
     }
 
     /**

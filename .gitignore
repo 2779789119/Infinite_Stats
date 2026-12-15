@@ -41,3 +41,5 @@ modmind.project.json
 # 文档目录（暂不纳入版本库）
 docs/
 /.analysis-src
+# 参考项目源码（拉下来做对照，不属于本模组源码）
+.ref/

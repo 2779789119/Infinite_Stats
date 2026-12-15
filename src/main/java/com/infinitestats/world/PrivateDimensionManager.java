@@ -209,6 +209,13 @@ public final class PrivateDimensionManager {
             z = spawn.getZ() + 0.5;
         }
 
+        // 记录的位置可能已经被方块堵住（同服多人、环境改动），站不住就换到安全落点
+        if (!TeleportUtil.isSafeStanding(target, BlockPos.containing(x, y, z))) {
+            BlockPos landing = TeleportUtil.findSafeLanding(target, x, y, z);
+            x = landing.getX() + 0.5;
+            y = landing.getY();
+            z = landing.getZ() + 0.5;
+        }
         TeleportUtil.forceTeleportTo(player, target, x, y, z, yaw, pitch);
         player.displayClientMessage(Component.translatable("message.infinitestats.private_dim_returned"), true);
     }

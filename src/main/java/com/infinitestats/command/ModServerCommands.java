@@ -27,6 +27,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.commands.arguments.ResourceArgument;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
@@ -156,7 +157,102 @@ public final class ModServerCommands {
                                 .executes(ModServerCommands::reloadExternalStats)
                                 .then(Commands.literal("external")
                                         .executes(ModServerCommands::reloadExternalStats)))
+                        // 功能自诊断：/infstats diag [all|feature <id>|player <targets>]
+                        .then(Commands.literal("diag")
+                                .executes(ctx -> diagShow(ctx, null, 20))
+                                .then(Commands.literal("all")
+                                        .executes(ctx -> diagShow(ctx, null, 30)))
+                                .then(Commands.literal("feature")
+                                        .then(Commands.argument("id", StringArgumentType.word())
+                                                .suggests(ModServerCommands::suggestDiagFeatureIds)
+                                                .executes(ModServerCommands::diagFeature)))
+                                .then(Commands.literal("player")
+                                        .requires(source -> source.hasPermission(2))
+                                        .then(Commands.argument("targets", EntityArgument.players())
+                                                .executes(ModServerCommands::diagPlayer))))
         );
+    }
+
+    // ========== 功能自诊断命令 ==========
+
+    private static CompletableFuture<Suggestions> suggestDiagFeatureIds(
+            CommandContext<CommandSourceStack> ctx, SuggestionsBuilder builder) {
+        List<String> ids = new ArrayList<>();
+        for (com.infinitestats.util.diag.FeatureRegistry.Feature feature
+                : com.infinitestats.util.diag.FeatureRegistry.all()) {
+            ids.add(feature.id());
+        }
+        return SharedSuggestionProvider.suggest(ids, builder);
+    }
+
+    /** /infstats diag：查看自己最近的各功能判定结论。 */
+    private static int diagShow(CommandContext<CommandSourceStack> ctx, String featureId, int limit) {
+        CommandSourceStack source = ctx.getSource();
+        sendDiagHintIfDisabled(source);
+        String subject = source.getEntity() instanceof ServerPlayer player ? player.getName().getString() : null;
+        return sendDiagRecords(source, com.infinitestats.util.diag.Diag.recent(featureId, subject, limit),
+                featureId, subject);
+    }
+
+    /** /infstats diag feature <id>：查看自己某个功能最近的判定链。 */
+    private static int diagFeature(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String id = StringArgumentType.getString(ctx, "id");
+        if (com.infinitestats.util.diag.FeatureRegistry.get(id) == null) {
+            source.sendFailure(Component.literal("§c未知的诊断功能 ID: " + id
+                    + "（用 /infstats diag 查看全部记录）"));
+            return 0;
+        }
+        sendDiagHintIfDisabled(source);
+        String subject = source.getEntity() instanceof ServerPlayer player ? player.getName().getString() : null;
+        return sendDiagRecords(source, com.infinitestats.util.diag.Diag.recent(id, subject, 30), id, subject);
+    }
+
+    /** /infstats diag player <targets>：OP 查看指定玩家最近的判定链。 */
+    private static int diagPlayer(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        CommandSourceStack source = ctx.getSource();
+        sendDiagHintIfDisabled(source);
+        int total = 0;
+        for (ServerPlayer target : EntityArgument.getPlayers(ctx, "targets")) {
+            List<com.infinitestats.util.diag.Diag.TraceRecord> records =
+                    com.infinitestats.util.diag.Diag.recent(null, target.getName().getString(), 30);
+            sendDiagRecords(source, records, null, target.getName().getString());
+            total += records.size();
+        }
+        return total > 0 ? 1 : 0;
+    }
+
+    private static void sendDiagHintIfDisabled(CommandSourceStack source) {
+        if (!com.infinitestats.util.diag.Diag.enabled()) {
+            source.sendSuccess(() -> Component.literal(
+                    "§e功能自诊断当前未开启：在配置开启 Diagnostics.diagEnabled，"
+                            + "或启动参数加 -Dinfinitestats.diag=true。下方显示的是此前已有记录。"), false);
+        }
+    }
+
+    private static int sendDiagRecords(CommandSourceStack source,
+                                       List<com.infinitestats.util.diag.Diag.TraceRecord> records,
+                                       String featureId, String subject) {
+        if (records.isEmpty()) {
+            String scope = (featureId != null ? "功能=" + featureId + " " : "")
+                    + (subject != null ? "对象=" + subject : "");
+            source.sendSuccess(() -> Component.literal("§7暂无诊断记录" + (scope.isEmpty() ? "" : "（" + scope + "）")
+                    + "。先触发对应功能，并确保诊断已开启。"), false);
+            return 0;
+        }
+        StringBuilder sb = new StringBuilder();
+        String scope = (featureId != null ? "功能=" + featureId + " " : "")
+                + (subject != null ? "对象=" + subject : "");
+        sb.append("§7最近 ").append(records.size()).append(" 条诊断记录")
+                .append(scope.isEmpty() ? "" : "（" + scope + "）").append("：");
+        int count = 0;
+        for (com.infinitestats.util.diag.Diag.TraceRecord record : records) {
+            if (count++ >= 10) break;
+            sb.append('\n').append(record.format());
+        }
+        final String output = sb.toString();
+        source.sendSuccess(() -> Component.literal(output), false);
+        return 1;
     }
 
     /**
@@ -265,7 +361,11 @@ public final class ModServerCommands {
         }
 
         // 强制跨维度传送：绕过外部「维度进入权限」（不触发可取消的 EntityTravelToDimensionEvent）
-        TeleportUtil.forceTeleportTo(player, target, player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot());
+        // 跨维度沿用原坐标容易落进岩浆湖 / 虚空 / 方块里，先换算成目标维度的安全落点
+        BlockPos landing = TeleportUtil.findSafeLanding(target,
+                player.getX(), player.getY(), player.getZ());
+        TeleportUtil.forceTeleportTo(player, target, landing.getX() + 0.5, landing.getY(), landing.getZ() + 0.5,
+                player.getYRot(), player.getXRot());
         source.sendSuccess(() -> Component.literal("§a已跨维度传送到 §f" + rl), false);
         return 1;
     }

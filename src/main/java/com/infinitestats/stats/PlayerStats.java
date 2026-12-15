@@ -51,6 +51,24 @@ public class PlayerStats {
     private float lastKnownHealth = -1;
 
     /**
+     * 本玩家最近一次经过「标准伤害事件链」（LivingAttack / LivingHurt / LivingDamage）的 tick。
+     * <p>
+     * 供 {@code DefenseHandler.reconcileHealthBypass} 判断「这一 tick 的掉血是否走过事件链」：
+     * 若本 tick 有标准伤害事件，掉血就由事件层负责，不做绕过补偿；否则视为第三方直接改血量。
+     */
+    private long lastDamageEventTick = Long.MIN_VALUE;
+
+    /** 记录本玩家本 tick 走过标准伤害事件链。 */
+    public void markDamageEventTick(long tick) {
+        this.lastDamageEventTick = tick;
+    }
+
+    /** 本玩家最近一次走过标准伤害事件链的 tick（从未有过返回 Long.MIN_VALUE）。 */
+    public long getLastDamageEventTick() {
+        return lastDamageEventTick;
+    }
+
+    /**
      * 死亡流程是否已经被真正放行（{@code ServerPlayer.die} 走到了给客户端发死亡包那一步）。
      * <p>
      * 零血兜底必须靠它区分两种「血量为 0」：外部模组直接 {@code setHealth(0)}（人还没进死亡流程，
@@ -154,14 +172,18 @@ public class PlayerStats {
 
     // ========== 攻击附带效果（attack_effect 开关）==========
 
-    /** 勾选的效果 ID（攻击命中时施加）。 */
-    private final Set<String> attackEffects = new HashSet<>();
-    /** 施加对象：true = 自己，false = 被攻击的目标。 */
-    private boolean attackEffectsSelf = false;
-    /** 持续时间（tick）；{@link net.minecraft.world.effect.MobEffectInstance#INFINITE_DURATION} 表示永久。 */
-    private int attackEffectDuration = DEFAULT_ATTACK_EFFECT_DURATION;
-    /** 效果等级（0 = I）。 */
-    private int attackEffectAmplifier = 0;
+    /** 攻击命中时施加给自己的效果 ID。 */
+    private final Set<String> attackEffectsSelf = new HashSet<>();
+    /** 攻击命中时施加给被攻击目标的效果 ID。 */
+    private final Set<String> attackEffectsTarget = new HashSet<>();
+    /** 「作用于自身」表的持续时间（tick）；{@link MobEffectInstance#INFINITE_DURATION} 表示永久。 */
+    private int attackEffectDurationSelf = DEFAULT_ATTACK_EFFECT_DURATION;
+    /** 「作用于自身」表的等级（0 = I）。 */
+    private int attackEffectAmplifierSelf = 0;
+    /** 「作用于目标」表的持续时间（tick）。 */
+    private int attackEffectDurationTarget = DEFAULT_ATTACK_EFFECT_DURATION;
+    /** 「作用于目标」表的等级（0 = I）。 */
+    private int attackEffectAmplifierTarget = 0;
 
     /** 攻击效果默认持续时间：10 秒。 */
     public static final int DEFAULT_ATTACK_EFFECT_DURATION = 200;
@@ -189,6 +211,31 @@ public class PlayerStats {
 
     // 随身工作台的物品倍率（基础为 1，可通过点数提升，影响每次合成的产出数量）
     private long craftingMultiplier = 1;
+
+    /**
+     * 随身工作台取出成品后是否自动补料（默认开）。
+     * <p>
+     * 只影响随身工作台自己；原版工作台 / 背包 2×2 的补料由 {@link #gridAutoRefill} 管。
+     * 关闭后材料照常消耗，取完就空，玩家自己重新摆料。用于不想让存储网络 / 背包里的
+     * 存货被自动吸进合成网格的场合。
+     */
+    private boolean craftingAutoRefill = true;
+
+    /**
+     * 原版工作台 3×3 与玩家背包 2×2 取出成品后是否从存储网络自动补料（默认开）。
+     * <p>
+     * 在无尽背包界面里切换；关掉后原版合成只消耗材料、不补，随身工作台不受影响。
+     */
+    private boolean gridAutoRefill = true;
+
+    /**
+     * 打开箱子这类纯存储容器时，是否自动把容器里的物品持续收进无尽背包（默认关）。
+     * <p>
+     * 在容器界面「存」按钮下方的开关里切换（见 {@code ClientEventHandler#onContainerScreenInit}）。
+     * 只对箱子 / 木桶 / 潜影盒 / 漏斗 / 发射器生效 —— 工作台、熔炉这类带输入槽的容器
+     * 自动清空会把还要用的材料一起收走，所以不参与。
+     */
+    private boolean containerAutoDeposit = false;
 
     // 收藏的属性 ID 集合
     private final Set<String> favorites = new HashSet<>();
@@ -433,6 +480,33 @@ public class PlayerStats {
 
     public void setCraftingMultiplier(long value) {
         this.craftingMultiplier = Math.max(1, value);
+    }
+
+    /** 取出成品后是否自动补料（随身工作台自己的开关）。 */
+    public boolean isCraftingAutoRefillEnabled() {
+        return craftingAutoRefill;
+    }
+
+    public void setCraftingAutoRefillEnabled(boolean enabled) {
+        this.craftingAutoRefill = enabled;
+    }
+
+    /** 原版工作台 / 背包 2×2 取出成品后是否从存储网络自动补料。 */
+    public boolean isGridAutoRefillEnabled() {
+        return gridAutoRefill;
+    }
+
+    public void setGridAutoRefillEnabled(boolean enabled) {
+        this.gridAutoRefill = enabled;
+    }
+
+    /** 打开容器时是否自动把容器里的物品收进无尽背包。 */
+    public boolean isContainerAutoDepositEnabled() {
+        return containerAutoDeposit;
+    }
+
+    public void setContainerAutoDepositEnabled(boolean enabled) {
+        this.containerAutoDeposit = enabled;
     }
 
     // ========== 收藏 ==========
@@ -908,38 +982,57 @@ public class PlayerStats {
 
     // ========== 攻击附带效果 ==========
 
-    /** 攻击时施加的效果 ID 列表（只读）。 */
-    public Set<String> getAttackEffects() {
-        return Collections.unmodifiableSet(attackEffects);
+    /** 命中时施加给自己的效果 ID（只读）。 */
+    public Set<String> getAttackEffectsSelf() {
+        return Collections.unmodifiableSet(attackEffectsSelf);
     }
 
-    /** 是否已勾选任何攻击效果（供每次命中做零开销短路）。 */
+    /** 命中时施加给被攻击目标的效果 ID（只读）。 */
+    public Set<String> getAttackEffectsTarget() {
+        return Collections.unmodifiableSet(attackEffectsTarget);
+    }
+
+    /** 两张表是否有任意一项（供每次命中做零开销短路）。 */
     public boolean hasAttackEffects() {
-        return !attackEffects.isEmpty();
+        return !attackEffectsSelf.isEmpty() || !attackEffectsTarget.isEmpty();
     }
 
-    public void addAttackEffect(String effectId) {
+    public void addAttackEffect(String effectId, boolean toSelf) {
         String id = normalizeAttackEffectId(effectId);
-        if (id != null && attackEffects.size() < 256) attackEffects.add(id);
+        if (id == null) return;
+        Set<String> table = toSelf ? attackEffectsSelf : attackEffectsTarget;
+        if (table.size() < 256) table.add(id);
     }
 
-    public void removeAttackEffect(String effectId) {
+    public void removeAttackEffect(String effectId, boolean toSelf) {
         String id = normalizeAttackEffectId(effectId);
-        if (id != null) attackEffects.remove(id);
+        if (id == null) return;
+        (toSelf ? attackEffectsSelf : attackEffectsTarget).remove(id);
     }
 
+    /** 清空两张表。 */
     public void clearAttackEffects() {
-        attackEffects.clear();
+        attackEffectsSelf.clear();
+        attackEffectsTarget.clear();
     }
 
-    /** 覆盖整份效果列表（网络同步 / 界面提交时调用）。 */
-    public void setAttackEffects(Set<String> ids) {
+    /** 覆盖「作用于自身」整份列表（网络同步 / 界面提交时调用）。 */
+    public void setAttackEffectsSelf(Set<String> ids) {
+        replaceAttackEffects(attackEffectsSelf, ids);
+    }
+
+    /** 覆盖「作用于目标」整份列表（网络同步 / 界面提交时调用）。 */
+    public void setAttackEffectsTarget(Set<String> ids) {
+        replaceAttackEffects(attackEffectsTarget, ids);
+    }
+
+    private static void replaceAttackEffects(Set<String> table, Set<String> ids) {
         Set<String> input = ids == null ? Collections.emptySet() : new HashSet<>(ids);
-        attackEffects.clear();
+        table.clear();
         for (String raw : input) {
             String id = normalizeAttackEffectId(raw);
-            if (id != null) attackEffects.add(id);
-            if (attackEffects.size() >= 256) break;
+            if (id != null) table.add(id);
+            if (table.size() >= 256) break;
         }
     }
 
@@ -951,36 +1044,35 @@ public class PlayerStats {
         return ResourceLocation.tryParse(value) == null ? null : value;
     }
 
-    /** true = 效果施加给自己，false = 施加给被攻击的目标。 */
-    public boolean isAttackEffectsSelf() {
-        return attackEffectsSelf;
+    /** 某张表的持续时间（tick）；{@link MobEffectInstance#INFINITE_DURATION} = 永久。 */
+    public int getAttackEffectDuration(boolean toSelf) {
+        return toSelf ? attackEffectDurationSelf : attackEffectDurationTarget;
     }
 
-    public void setAttackEffectsSelf(boolean self) {
-        this.attackEffectsSelf = self;
-    }
-
-    /** 施加效果的持续时间（tick）；{@link net.minecraft.world.effect.MobEffectInstance#INFINITE_DURATION} = 永久。 */
-    public int getAttackEffectDuration() {
-        return attackEffectDuration;
-    }
-
-    /** 设置持续时间：负值一律视为永久（{@code -1}），其余夹在 1 tick ~ 1 小时之间。 */
-    public void setAttackEffectDuration(int ticks) {
-        if (ticks < 0) {
-            this.attackEffectDuration = net.minecraft.world.effect.MobEffectInstance.INFINITE_DURATION;
+    /** 设置某张表的持续时间：负值一律视为永久（{@code -1}），其余夹在 1 tick ~ 1 小时之间。 */
+    public void setAttackEffectDuration(boolean toSelf, int ticks) {
+        int value = ticks < 0
+                ? net.minecraft.world.effect.MobEffectInstance.INFINITE_DURATION
+                : Math.max(1, Math.min(MAX_ATTACK_EFFECT_DURATION, ticks));
+        if (toSelf) {
+            attackEffectDurationSelf = value;
         } else {
-            this.attackEffectDuration = Math.max(1, Math.min(MAX_ATTACK_EFFECT_DURATION, ticks));
+            attackEffectDurationTarget = value;
         }
     }
 
-    /** 施加的效果等级（0 = I）。 */
-    public int getAttackEffectAmplifier() {
-        return attackEffectAmplifier;
+    /** 某张表的效果等级（0 = I）。 */
+    public int getAttackEffectAmplifier(boolean toSelf) {
+        return toSelf ? attackEffectAmplifierSelf : attackEffectAmplifierTarget;
     }
 
-    public void setAttackEffectAmplifier(int amplifier) {
-        this.attackEffectAmplifier = Math.max(0, Math.min(MAX_ATTACK_EFFECT_AMPLIFIER, amplifier));
+    public void setAttackEffectAmplifier(boolean toSelf, int amplifier) {
+        int value = Math.max(0, Math.min(MAX_ATTACK_EFFECT_AMPLIFIER, amplifier));
+        if (toSelf) {
+            attackEffectAmplifierSelf = value;
+        } else {
+            attackEffectAmplifierTarget = value;
+        }
     }
 
     /**
@@ -1479,11 +1571,13 @@ public class PlayerStats {
         tag.put("debuffWhitelist", toIdList(buffWhitelist));
         tag.putBoolean("protectAcrossDeath", protectAcrossDeath);
 
-        // 攻击附带效果：效果名单 + 施加对象 + 持续时长 + 等级
-        tag.put("attackEffects", toIdList(attackEffects));
-        tag.putBoolean("attackEffectsSelf", attackEffectsSelf);
-        tag.putInt("attackEffectDuration", attackEffectDuration);
-        tag.putInt("attackEffectAmplifier", attackEffectAmplifier);
+        // 攻击附带效果：作用于自身 / 作用于目标两份名单，各自带持续时长与等级
+        tag.put("attackEffectsSelf", toIdList(attackEffectsSelf));
+        tag.put("attackEffectsTarget", toIdList(attackEffectsTarget));
+        tag.putInt("attackEffectDurationSelf", attackEffectDurationSelf);
+        tag.putInt("attackEffectAmplifierSelf", attackEffectAmplifierSelf);
+        tag.putInt("attackEffectDurationTarget", attackEffectDurationTarget);
+        tag.putInt("attackEffectAmplifierTarget", attackEffectAmplifierTarget);
 
         // 序列化定点传送点
         ListTag wpList = new ListTag();
@@ -1512,6 +1606,11 @@ public class PlayerStats {
 
         // 序列化随身工作台倍率
         tag.putLong("craftingMultiplier", craftingMultiplier);
+        // 自动补料开关（老存档缺这个键时按默认开启处理）
+        tag.putBoolean("craftingAutoRefill", craftingAutoRefill);
+        tag.putBoolean("gridAutoRefill", gridAutoRefill);
+        // 容器自动存入开关（默认关，老存档读不到键时保持关闭）
+        tag.putBoolean("containerAutoDeposit", containerAutoDeposit);
 
         // 序列化各功能的存储优先级（作用域 → 存储键列表）
         CompoundTag priorityTag = new CompoundTag();
@@ -1636,16 +1735,39 @@ public class PlayerStats {
         // 旧存档没有这个键 → 默认关闭（保持原本「死亡即终止保护」的行为）
         protectAcrossDeath = tag.contains("protectAcrossDeath") && tag.getBoolean("protectAcrossDeath");
 
-        // 攻击附带效果（旧存档没有这些键 → 空名单 / 默认值）
-        attackEffects.clear();
-        readIds(tag, "attackEffects", attackEffects);
-        // readIds 可能读进通配 / 标签等旧格式，统一过一遍合法性校验
-        setAttackEffects(new HashSet<>(attackEffects));
-        attackEffectsSelf = tag.contains("attackEffectsSelf") && tag.getBoolean("attackEffectsSelf");
-        setAttackEffectDuration(tag.contains("attackEffectDuration")
-                ? tag.getInt("attackEffectDuration") : DEFAULT_ATTACK_EFFECT_DURATION);
-        setAttackEffectAmplifier(tag.contains("attackEffectAmplifier")
-                ? tag.getInt("attackEffectAmplifier") : 0);
+        // 攻击附带效果（两份独立名单）。旧存档只有单份 attackEffects + 布尔 attackEffectsSelf：
+        // 布尔为 true 时归入「作用于自身」，否则归入「作用于目标」，避免升级后配置凭空消失。
+        attackEffectsSelf.clear();
+        attackEffectsTarget.clear();
+        if (tag.contains("attackEffectsSelf", Tag.TAG_LIST)) {
+            readIds(tag, "attackEffectsSelf", attackEffectsSelf);
+            readIds(tag, "attackEffectsTarget", attackEffectsTarget);
+            // readIds 可能读进通配 / 标签等旧格式，统一过一遍合法性校验
+            setAttackEffectsSelf(new HashSet<>(attackEffectsSelf));
+            setAttackEffectsTarget(new HashSet<>(attackEffectsTarget));
+        } else {
+            Set<String> legacy = new HashSet<>();
+            readIds(tag, "attackEffects", legacy);
+            boolean legacySelf = tag.contains("attackEffectsSelf") && tag.getBoolean("attackEffectsSelf");
+            if (legacySelf) {
+                setAttackEffectsSelf(legacy);
+            } else {
+                setAttackEffectsTarget(legacy);
+            }
+        }
+        // 持续时长 / 等级：老存档只有一份共用值，读出来作为两张表的初始值；新存档各存各的。
+        int legacyDuration = tag.contains("attackEffectDuration")
+                ? tag.getInt("attackEffectDuration") : DEFAULT_ATTACK_EFFECT_DURATION;
+        int legacyAmplifier = tag.contains("attackEffectAmplifier")
+                ? tag.getInt("attackEffectAmplifier") : 0;
+        setAttackEffectDuration(true, tag.contains("attackEffectDurationSelf")
+                ? tag.getInt("attackEffectDurationSelf") : legacyDuration);
+        setAttackEffectAmplifier(true, tag.contains("attackEffectAmplifierSelf")
+                ? tag.getInt("attackEffectAmplifierSelf") : legacyAmplifier);
+        setAttackEffectDuration(false, tag.contains("attackEffectDurationTarget")
+                ? tag.getInt("attackEffectDurationTarget") : legacyDuration);
+        setAttackEffectAmplifier(false, tag.contains("attackEffectAmplifierTarget")
+                ? tag.getInt("attackEffectAmplifierTarget") : legacyAmplifier);
 
         // 反序列化定点传送点
         waypoints.clear();
@@ -1684,6 +1806,11 @@ public class PlayerStats {
         if (tag.contains("craftingMultiplier")) {
             craftingMultiplier = tag.getLong("craftingMultiplier");
         }
+        // 反序列化自动补料开关：老存档没有这个键，保持默认开启
+        craftingAutoRefill = !tag.contains("craftingAutoRefill") || tag.getBoolean("craftingAutoRefill");
+        gridAutoRefill = !tag.contains("gridAutoRefill") || tag.getBoolean("gridAutoRefill");
+        // 容器自动存入默认关：老存档没有这个键时不能替玩家打开
+        containerAutoDeposit = tag.contains("containerAutoDeposit") && tag.getBoolean("containerAutoDeposit");
 
         // 反序列化各功能的存储优先级；老存档只有 autoDepositPriority，迁移成自动入库作用域
         networkPriorities.clear();
@@ -1790,11 +1917,14 @@ public class PlayerStats {
         this.buffWhitelist.clear();
         this.buffWhitelist.addAll(other.buffWhitelist);
         this.protectAcrossDeath = other.protectAcrossDeath;
-        this.attackEffects.clear();
-        this.attackEffects.addAll(other.attackEffects);
-        this.attackEffectsSelf = other.attackEffectsSelf;
-        this.attackEffectDuration = other.attackEffectDuration;
-        this.attackEffectAmplifier = other.attackEffectAmplifier;
+        this.attackEffectsSelf.clear();
+        this.attackEffectsSelf.addAll(other.attackEffectsSelf);
+        this.attackEffectsTarget.clear();
+        this.attackEffectsTarget.addAll(other.attackEffectsTarget);
+        this.attackEffectDurationSelf = other.attackEffectDurationSelf;
+        this.attackEffectAmplifierSelf = other.attackEffectAmplifierSelf;
+        this.attackEffectDurationTarget = other.attackEffectDurationTarget;
+        this.attackEffectAmplifierTarget = other.attackEffectAmplifierTarget;
         // 保护快照不在这里搬：由 PlayerEvent.Clone 显式调用 inheritProtection(其他, 是否死亡)，
         // 因为「死亡重生是否继承」取决于本开关，只有克隆入口知道是不是死亡。
         this.allocatedPoints.clear();
@@ -1804,6 +1934,9 @@ public class PlayerStats {
         this.furnaceData.copyFrom(other.furnaceData);
         this.brewingData.copyFrom(other.brewingData);
         this.craftingMultiplier = other.craftingMultiplier;
+        this.craftingAutoRefill = other.craftingAutoRefill;
+        this.gridAutoRefill = other.gridAutoRefill;
+        this.containerAutoDeposit = other.containerAutoDeposit;
         this.favorites.clear();
         this.favorites.addAll(other.favorites);
         // 死亡不掉落暂存的物品必须随玩家实体克隆一起带走，否则重生后就找不回来了
@@ -1853,11 +1986,223 @@ public class PlayerStats {
                 new HashSet<>(autoDepositBlacklist),
                 new HashSet<>(autoDepositWhitelist),
                 new HashSet<>(disabledStats),
-                new HashSet<>(attackEffects),
-                attackEffectsSelf,
-                attackEffectDuration,
-                attackEffectAmplifier
+                new HashSet<>(attackEffectsSelf),
+                new HashSet<>(attackEffectsTarget),
+                attackEffectDurationSelf,
+                attackEffectAmplifierSelf,
+                attackEffectDurationTarget,
+                attackEffectAmplifierTarget,
+                craftingAutoRefill,
+                gridAutoRefill,
+                containerAutoDeposit
         );
+    }
+
+    // ========== 增量同步 ==========
+
+    /**
+     * 上一次已经同步给客户端的快照（仅服务端维护，不落盘、不随玩家克隆）。
+     * <p>
+     * 增量同步不靠 setter 打脏标记 —— 写入属性数据的入口有几十个，逐个补标记必然会漏；
+     * 这里改成「与上次发送的快照逐字段比对」，漏一个字段的后果只是多发一次包，而不是不发。
+     * 只有确实检测到变化时才重建快照，没人加点的 tick 不产生额外分配。
+     */
+    private transient StatsSnapshot lastSyncedSnapshot;
+
+    /**
+     * 生成一份「相对上次已同步内容」的增量，服务端调用。
+     * <p>
+     * 只有一种情况会返回全量（{@link StatsDelta#full}）：这个玩家还没推送过任何全量包
+     * （登录 / 重生后的首次同步）。之后每个 tick 都只带真正变了的字段。
+     */
+    public StatsDelta createDelta() {
+        StatsSnapshot prev = this.lastSyncedSnapshot;
+        if (prev == null) return StatsDelta.full(this);
+
+        StatsDelta d = new StatsDelta();
+
+        if (level != prev.level) d.level = level;
+        if (experience != prev.experience) d.experience = experience;
+        if (availablePoints != prev.availablePoints) d.availablePoints = availablePoints;
+        if (lastReviveTime != prev.lastReviveTime) d.lastReviveTime = lastReviveTime;
+        if (reviveInvulnUntilTick != prev.reviveInvulnUntilTick) d.reviveInvulnUntilTick = reviveInvulnUntilTick;
+
+        Map<String, Long> changed = null;
+        for (Map.Entry<String, Long> entry : allocatedPoints.entrySet()) {
+            Long old = prev.allocatedPoints.get(entry.getKey());
+            if (!entry.getValue().equals(old)) {
+                if (changed == null) changed = new HashMap<>();
+                changed.put(entry.getKey(), entry.getValue());
+            }
+        }
+        Set<String> removed = null;
+        for (String key : prev.allocatedPoints.keySet()) {
+            if (!allocatedPoints.containsKey(key)) {
+                if (removed == null) removed = new HashSet<>();
+                removed.add(key);
+            }
+        }
+        d.allocatedChanged = changed;
+        d.allocatedRemoved = removed;
+
+        if (buffUseBlacklist != prev.buffUseBlacklist) d.buffUseBlacklist = buffUseBlacklist;
+        d.buffBlack = diffSet(buffBlacklist, prev.buffBlacklist);
+        d.buffWhite = diffSet(buffWhitelist, prev.buffWhitelist);
+        if (protectAcrossDeath != prev.protectAcrossDeath) d.protectAcrossDeath = protectAcrossDeath;
+        if (!sameWaypoints(waypoints, prev.waypoints)) d.waypoints = new HashMap<>(waypoints);
+        d.favorites = diffSet(favorites, prev.favorites);
+        if (!samePriorities(networkPriorities, prev.networkPriorities)) d.priorities = copyNetworkPriorities();
+        if (autoDepositUseWhitelist != prev.autoDepositUseWhitelist) d.autoDepositUseWhitelist = autoDepositUseWhitelist;
+        d.depositBlack = diffSet(autoDepositBlacklist, prev.autoDepositBlacklist);
+        d.depositWhite = diffSet(autoDepositWhitelist, prev.autoDepositWhitelist);
+        d.disabledStats = diffSet(disabledStats, prev.disabledStats);
+        d.attackSelf = diffSet(attackEffectsSelf, prev.attackEffectsSelf);
+        d.attackTarget = diffSet(attackEffectsTarget, prev.attackEffectsTarget);
+        if (attackEffectDurationSelf != prev.attackEffectDurationSelf) d.attackEffectDurationSelf = attackEffectDurationSelf;
+        if (attackEffectAmplifierSelf != prev.attackEffectAmplifierSelf) d.attackEffectAmplifierSelf = attackEffectAmplifierSelf;
+        if (attackEffectDurationTarget != prev.attackEffectDurationTarget) d.attackEffectDurationTarget = attackEffectDurationTarget;
+        if (attackEffectAmplifierTarget != prev.attackEffectAmplifierTarget) d.attackEffectAmplifierTarget = attackEffectAmplifierTarget;
+        if (craftingAutoRefill != prev.craftingAutoRefill) d.craftingAutoRefill = craftingAutoRefill;
+        if (gridAutoRefill != prev.gridAutoRefill) d.gridAutoRefill = gridAutoRefill;
+        if (containerAutoDeposit != prev.containerAutoDeposit) d.containerAutoDeposit = containerAutoDeposit;
+
+        return d;
+    }
+
+    /** 记下「已经发给客户端的内容」。服务端在真正发包之后调用。 */
+    public void markSynced() {
+        this.lastSyncedSnapshot = createSnapshot();
+    }
+
+    /** 清掉同步基准：换存档 / 重生克隆后必须重新走一次全量。 */
+    public void clearSyncBaseline() {
+        this.lastSyncedSnapshot = null;
+    }
+
+    /** 应用服务端下发的增量，客户端调用。 */
+    public void applyDelta(StatsDelta d) {
+        if (d == null) return;
+
+        if (d.full) {
+            restoreFromSnapshot(new StatsSnapshot(
+                    d.level != null ? d.level : level,
+                    d.experience != null ? d.experience : experience,
+                    d.availablePoints != null ? d.availablePoints : availablePoints,
+                    d.lastReviveTime != null ? d.lastReviveTime : lastReviveTime,
+                    -1,
+                    d.allocatedChanged != null ? new HashMap<>(d.allocatedChanged) : new HashMap<>(allocatedPoints),
+                    d.buffUseBlacklist != null ? d.buffUseBlacklist : buffUseBlacklist,
+                    completeSet(d.buffBlack, buffBlacklist),
+                    completeSet(d.buffWhite, buffWhitelist),
+                    d.protectAcrossDeath != null ? d.protectAcrossDeath : protectAcrossDeath,
+                    d.waypoints != null ? new HashMap<>(d.waypoints) : new HashMap<>(waypoints),
+                    d.reviveInvulnUntilTick != null ? d.reviveInvulnUntilTick : reviveInvulnUntilTick,
+                    completeSet(d.favorites, favorites),
+                    d.priorities != null ? d.priorities : copyNetworkPriorities(),
+                    d.autoDepositUseWhitelist != null ? d.autoDepositUseWhitelist : autoDepositUseWhitelist,
+                    completeSet(d.depositBlack, autoDepositBlacklist),
+                    completeSet(d.depositWhite, autoDepositWhitelist),
+                    completeSet(d.disabledStats, disabledStats),
+                    completeSet(d.attackSelf, attackEffectsSelf),
+                    completeSet(d.attackTarget, attackEffectsTarget),
+                    d.attackEffectDurationSelf != null ? d.attackEffectDurationSelf : attackEffectDurationSelf,
+                    d.attackEffectAmplifierSelf != null ? d.attackEffectAmplifierSelf : attackEffectAmplifierSelf,
+                    d.attackEffectDurationTarget != null ? d.attackEffectDurationTarget : attackEffectDurationTarget,
+                    d.attackEffectAmplifierTarget != null ? d.attackEffectAmplifierTarget : attackEffectAmplifierTarget,
+                    d.craftingAutoRefill != null ? d.craftingAutoRefill : craftingAutoRefill,
+                    d.gridAutoRefill != null ? d.gridAutoRefill : gridAutoRefill,
+                    d.containerAutoDeposit != null ? d.containerAutoDeposit : containerAutoDeposit
+            ));
+            return;
+        }
+
+        if (d.level != null) level = d.level;
+        if (d.experience != null) experience = d.experience;
+        if (d.availablePoints != null) {
+            availablePoints = d.availablePoints;
+            // 与全量路径保持一致：只有可用点数时反推「额外授予」，免得下一次重算把它抹掉
+            syncGrantedToAvailable();
+        }
+        if (d.lastReviveTime != null) lastReviveTime = d.lastReviveTime;
+        if (d.reviveInvulnUntilTick != null) reviveInvulnUntilTick = d.reviveInvulnUntilTick;
+
+        if (d.allocatedRemoved != null) allocatedPoints.keySet().removeAll(d.allocatedRemoved);
+        if (d.allocatedChanged != null) allocatedPoints.putAll(d.allocatedChanged);
+
+        if (d.buffUseBlacklist != null) buffUseBlacklist = d.buffUseBlacklist;
+        applySetDelta(buffBlacklist, d.buffBlack);
+        applySetDelta(buffWhitelist, d.buffWhite);
+        if (d.protectAcrossDeath != null) protectAcrossDeath = d.protectAcrossDeath;
+        if (d.waypoints != null) {
+            waypoints.clear();
+            waypoints.putAll(d.waypoints);
+        }
+        applySetDelta(favorites, d.favorites);
+        if (d.priorities != null) {
+            networkPriorities.clear();
+            for (Map.Entry<String, List<String>> entry : d.priorities.entrySet()) {
+                networkPriorities.put(entry.getKey(), new ArrayList<>(entry.getValue()));
+            }
+        }
+        if (d.autoDepositUseWhitelist != null) autoDepositUseWhitelist = d.autoDepositUseWhitelist;
+        applySetDelta(autoDepositBlacklist, d.depositBlack);
+        applySetDelta(autoDepositWhitelist, d.depositWhite);
+        applySetDelta(disabledStats, d.disabledStats);
+        applySetDelta(attackEffectsSelf, d.attackSelf);
+        applySetDelta(attackEffectsTarget, d.attackTarget);
+        if (d.attackEffectDurationSelf != null) attackEffectDurationSelf = d.attackEffectDurationSelf;
+        if (d.attackEffectAmplifierSelf != null) attackEffectAmplifierSelf = d.attackEffectAmplifierSelf;
+        if (d.attackEffectDurationTarget != null) attackEffectDurationTarget = d.attackEffectDurationTarget;
+        if (d.attackEffectAmplifierTarget != null) attackEffectAmplifierTarget = d.attackEffectAmplifierTarget;
+        if (d.craftingAutoRefill != null) craftingAutoRefill = d.craftingAutoRefill;
+        if (d.gridAutoRefill != null) gridAutoRefill = d.gridAutoRefill;
+        if (d.containerAutoDeposit != null) containerAutoDeposit = d.containerAutoDeposit;
+
+        invalidateCache();
+    }
+
+    /** 计算两个字符串集合的差异；内容相等时返回 null（包体里连这个字段都不出现）。 */
+    private static SetDelta diffSet(Set<String> now, Set<String> prev) {
+        if (now == null) now = Set.of();
+        if (prev == null) prev = Set.of();
+        if (now.equals(prev)) return null;
+        SetDelta d = new SetDelta();
+        for (String s : now) if (!prev.contains(s)) d.added.add(s);
+        for (String s : prev) if (!now.contains(s)) d.removed.add(s);
+        return d.isEmpty() ? null : d;
+    }
+
+    private static void applySetDelta(Set<String> target, SetDelta d) {
+        if (d == null) return;
+        if (!d.removed.isEmpty()) target.removeAll(d.removed);
+        if (!d.added.isEmpty()) target.addAll(d.added);
+    }
+
+    /** 全量包里每个集合都按「完整内容」传，取 added 当全集；缺失时退回本地值。 */
+    private static Set<String> completeSet(SetDelta d, Set<String> fallback) {
+        return d != null ? new HashSet<>(d.added) : new HashSet<>(fallback);
+    }
+
+    private static boolean sameWaypoints(Map<String, Waypoint> a, Map<String, Waypoint> b) {
+        if (a.size() != b.size()) return false;
+        for (Map.Entry<String, Waypoint> entry : a.entrySet()) {
+            Waypoint o = b.get(entry.getKey());
+            if (o == null) return false;
+            Waypoint w = entry.getValue();
+            if (!w.dimension.equals(o.dimension) || w.x != o.x || w.y != o.y || w.z != o.z
+                    || w.yaw != o.yaw || w.pitch != o.pitch) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean samePriorities(Map<String, List<String>> a, Map<String, List<String>> b) {
+        if (a.size() != b.size()) return false;
+        for (Map.Entry<String, List<String>> entry : a.entrySet()) {
+            if (!entry.getValue().equals(b.get(entry.getKey()))) return false;
+        }
+        return true;
     }
 
     /** 深拷贝各功能的存储优先级（快照/同步用）。 */
@@ -1889,11 +2234,14 @@ public class PlayerStats {
         this.buffWhitelist.clear();
         if (snapshot.buffWhitelist != null) this.buffWhitelist.addAll(snapshot.buffWhitelist);
         this.protectAcrossDeath = snapshot.protectAcrossDeath;
-        this.attackEffects.clear();
-        if (snapshot.attackEffects != null) setAttackEffects(snapshot.attackEffects);
-        this.attackEffectsSelf = snapshot.attackEffectsSelf;
-        this.attackEffectDuration = snapshot.attackEffectDuration;
-        this.attackEffectAmplifier = snapshot.attackEffectAmplifier;
+        this.attackEffectsSelf.clear();
+        if (snapshot.attackEffectsSelf != null) setAttackEffectsSelf(snapshot.attackEffectsSelf);
+        this.attackEffectsTarget.clear();
+        if (snapshot.attackEffectsTarget != null) setAttackEffectsTarget(snapshot.attackEffectsTarget);
+        this.attackEffectDurationSelf = snapshot.attackEffectDurationSelf;
+        this.attackEffectAmplifierSelf = snapshot.attackEffectAmplifierSelf;
+        this.attackEffectDurationTarget = snapshot.attackEffectDurationTarget;
+        this.attackEffectAmplifierTarget = snapshot.attackEffectAmplifierTarget;
         this.waypoints.clear();
         this.waypoints.putAll(snapshot.waypoints);
         this.favorites.clear();
@@ -1911,6 +2259,9 @@ public class PlayerStats {
         if (snapshot.autoDepositWhitelist != null) this.autoDepositWhitelist.addAll(snapshot.autoDepositWhitelist);
         this.disabledStats.clear();
         if (snapshot.disabledStats != null) this.disabledStats.addAll(snapshot.disabledStats);
+        this.craftingAutoRefill = snapshot.craftingAutoRefill;
+        this.gridAutoRefill = snapshot.gridAutoRefill;
+        this.containerAutoDeposit = snapshot.containerAutoDeposit;
         invalidateCache();
     }
 
@@ -1943,14 +2294,24 @@ public class PlayerStats {
         public final Set<String> autoDepositWhitelist;
         /** 「功能开关」中已关闭的属性 id */
         public final Set<String> disabledStats;
-        /** 攻击时施加的效果 ID */
-        public final Set<String> attackEffects;
-        /** 攻击效果施加对象：true = 自己 */
-        public final boolean attackEffectsSelf;
-        /** 攻击效果持续时间（tick） */
-        public final int attackEffectDuration;
-        /** 攻击效果等级（0 = I） */
-        public final int attackEffectAmplifier;
+        /** 攻击命中时施加给自己的效果 ID */
+        public final Set<String> attackEffectsSelf;
+        /** 攻击命中时施加给被攻击目标的效果 ID */
+        public final Set<String> attackEffectsTarget;
+        /** 「作用于自身」表的持续时间（tick） */
+        public final int attackEffectDurationSelf;
+        /** 「作用于自身」表的等级（0 = I） */
+        public final int attackEffectAmplifierSelf;
+        /** 「作用于目标」表的持续时间（tick） */
+        public final int attackEffectDurationTarget;
+        /** 「作用于目标」表的等级（0 = I） */
+        public final int attackEffectAmplifierTarget;
+        /** 随身工作台取出成品后是否自动补料 */
+        public final boolean craftingAutoRefill;
+        /** 原版工作台 / 背包 2×2 取出成品后是否自动补料 */
+        public final boolean gridAutoRefill;
+        /** 打开箱子这类容器时是否自动把容器物品收进无尽背包 */
+        public final boolean containerAutoDeposit;
 
         public StatsSnapshot(long level, long experience, long availablePoints,
                 long lastReviveTime, int passiveTickCounter,
@@ -1961,8 +2322,11 @@ public class PlayerStats {
                 Map<String, List<String>> networkPriorities,
                 boolean autoDepositUseWhitelist, Set<String> autoDepositBlacklist, Set<String> autoDepositWhitelist,
                 Set<String> disabledStats,
-                Set<String> attackEffects, boolean attackEffectsSelf,
-                int attackEffectDuration, int attackEffectAmplifier) {
+                Set<String> attackEffectsSelf, Set<String> attackEffectsTarget,
+                int attackEffectDurationSelf, int attackEffectAmplifierSelf,
+                int attackEffectDurationTarget, int attackEffectAmplifierTarget,
+                boolean craftingAutoRefill, boolean gridAutoRefill,
+                boolean containerAutoDeposit) {
             this.level = level;
             this.experience = experience;
             this.availablePoints = availablePoints;
@@ -1981,10 +2345,123 @@ public class PlayerStats {
             this.autoDepositBlacklist = autoDepositBlacklist;
             this.autoDepositWhitelist = autoDepositWhitelist;
             this.disabledStats = disabledStats;
-            this.attackEffects = attackEffects;
             this.attackEffectsSelf = attackEffectsSelf;
-            this.attackEffectDuration = attackEffectDuration;
-            this.attackEffectAmplifier = attackEffectAmplifier;
+            this.attackEffectsTarget = attackEffectsTarget;
+            this.attackEffectDurationSelf = attackEffectDurationSelf;
+            this.attackEffectAmplifierSelf = attackEffectAmplifierSelf;
+            this.attackEffectDurationTarget = attackEffectDurationTarget;
+            this.attackEffectAmplifierTarget = attackEffectAmplifierTarget;
+            this.craftingAutoRefill = craftingAutoRefill;
+            this.gridAutoRefill = gridAutoRefill;
+            this.containerAutoDeposit = containerAutoDeposit;
+        }
+    }
+
+    // ========== 增量包（同步用） ==========
+
+    /**
+     * 一份字段级增量：字段为 {@code null} 表示「本次没有变化」，编码时连存在标志都不占。
+     * <p>
+     * {@link #full} 为真的那一份是登录 / 重生的首次推送：所有字段都填满，
+     * 集合按「完整内容」放在 {@link SetDelta#added} 里，客户端走快照恢复。
+     */
+    public static class StatsDelta {
+        public boolean full;
+        public Long level;
+        public Long experience;
+        public Long availablePoints;
+        public Long lastReviveTime;
+        public Long reviveInvulnUntilTick;
+        /** 新增或改值的属性点数（只含变化的条目） */
+        public Map<String, Long> allocatedChanged;
+        /** 被删除的属性点数（外部属性列表重扫后可能整条消失） */
+        public Set<String> allocatedRemoved;
+        public Boolean buffUseBlacklist;
+        public SetDelta buffBlack;
+        public SetDelta buffWhite;
+        public Boolean protectAcrossDeath;
+        /** 传送点整表（条目少、结构复杂，不做逐项差异） */
+        public Map<String, Waypoint> waypoints;
+        public SetDelta favorites;
+        /** 各功能存储优先级整表 */
+        public Map<String, List<String>> priorities;
+        public Boolean autoDepositUseWhitelist;
+        public SetDelta depositBlack;
+        public SetDelta depositWhite;
+        public SetDelta disabledStats;
+        public SetDelta attackSelf;
+        public SetDelta attackTarget;
+        public Integer attackEffectDurationSelf;
+        public Integer attackEffectAmplifierSelf;
+        public Integer attackEffectDurationTarget;
+        public Integer attackEffectAmplifierTarget;
+        public Boolean craftingAutoRefill;
+        public Boolean gridAutoRefill;
+        public Boolean containerAutoDeposit;
+
+        /** 是否没有任何变化（全量包恒为 false）。 */
+        public boolean isEmpty() {
+            return !full
+                    && level == null && experience == null && availablePoints == null
+                    && lastReviveTime == null && reviveInvulnUntilTick == null
+                    && allocatedChanged == null && allocatedRemoved == null
+                    && buffUseBlacklist == null && buffBlack == null && buffWhite == null
+                    && protectAcrossDeath == null && waypoints == null && favorites == null
+                    && priorities == null && autoDepositUseWhitelist == null
+                    && depositBlack == null && depositWhite == null && disabledStats == null
+                    && attackSelf == null && attackTarget == null
+                    && attackEffectDurationSelf == null && attackEffectAmplifierSelf == null
+                    && attackEffectDurationTarget == null && attackEffectAmplifierTarget == null
+                    && craftingAutoRefill == null && gridAutoRefill == null && containerAutoDeposit == null;
+        }
+
+        /** 打包全部字段（登录 / 重生首次推送）。 */
+        static StatsDelta full(PlayerStats s) {
+            StatsDelta d = new StatsDelta();
+            d.full = true;
+            d.level = s.level;
+            d.experience = s.experience;
+            d.availablePoints = s.availablePoints;
+            d.lastReviveTime = s.lastReviveTime;
+            d.reviveInvulnUntilTick = s.reviveInvulnUntilTick;
+            d.allocatedChanged = new HashMap<>(s.allocatedPoints);
+            d.buffUseBlacklist = s.buffUseBlacklist;
+            d.buffBlack = SetDelta.complete(s.buffBlacklist);
+            d.buffWhite = SetDelta.complete(s.buffWhitelist);
+            d.protectAcrossDeath = s.protectAcrossDeath;
+            d.waypoints = new HashMap<>(s.waypoints);
+            d.favorites = SetDelta.complete(s.favorites);
+            d.priorities = s.copyNetworkPriorities();
+            d.autoDepositUseWhitelist = s.autoDepositUseWhitelist;
+            d.depositBlack = SetDelta.complete(s.autoDepositBlacklist);
+            d.depositWhite = SetDelta.complete(s.autoDepositWhitelist);
+            d.disabledStats = SetDelta.complete(s.disabledStats);
+            d.attackSelf = SetDelta.complete(s.attackEffectsSelf);
+            d.attackTarget = SetDelta.complete(s.attackEffectsTarget);
+            d.attackEffectDurationSelf = s.attackEffectDurationSelf;
+            d.attackEffectAmplifierSelf = s.attackEffectAmplifierSelf;
+            d.attackEffectDurationTarget = s.attackEffectDurationTarget;
+            d.attackEffectAmplifierTarget = s.attackEffectAmplifierTarget;
+            d.craftingAutoRefill = s.craftingAutoRefill;
+            d.gridAutoRefill = s.gridAutoRefill;
+            d.containerAutoDeposit = s.containerAutoDeposit;
+            return d;
+        }
+    }
+
+    /** 集合差异：要加的项与要删的项。 */
+    public static class SetDelta {
+        public final Set<String> added = new HashSet<>();
+        public final Set<String> removed = new HashSet<>();
+
+        static SetDelta complete(Set<String> all) {
+            SetDelta d = new SetDelta();
+            if (all != null) d.added.addAll(all);
+            return d;
+        }
+
+        public boolean isEmpty() {
+            return added.isEmpty() && removed.isEmpty();
         }
     }
 }

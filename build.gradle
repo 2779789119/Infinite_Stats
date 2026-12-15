@@ -4,13 +4,13 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        classpath group: 'net.minecraftforge.gradle', name: 'ForgeGradle', version: '6.0.+', changing: true
+        classpath group: 'net.minecraftforge.gradle', name: 'ForgeGradle', version: '6.0.54', changing: false
     }
 }
 
 plugins {
     // Mixin（用于接管 AnvilMenu 的「过于昂贵」门槛与最终消耗计算）
-    id 'org.spongepowered.mixin' version '0.7.+' apply false
+    id 'org.spongepowered.mixin' version '0.7.38' apply false
 }
 
 apply plugin: 'net.minecraftforge.gradle'
@@ -61,6 +61,8 @@ minecraft {
             // Mixin 调试运行：refmap 里存的是 SRG 名，dev 环境需要按映射反查回 official 名
             property 'mixin.env.remapRefMap', 'true'
             property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
+            // 可选注入点失配时记录目标方法与处理器名，便于排查联动退化。
+            property 'mixin.debug.verbose', 'true'
             mods {
                 "${mod_id}" {
                     source sourceSets.main

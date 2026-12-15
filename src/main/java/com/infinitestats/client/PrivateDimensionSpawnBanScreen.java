@@ -135,6 +135,8 @@ public class PrivateDimensionSpawnBanScreen extends PanelScreen {
         });
         searchBox.setFocused(true);
         addRenderableWidget(searchBox);
+        // 同步 Screen 层面的焦点，打开界面就能直接打字（否则要先点一下输入框）
+        setFocused(searchBox);
 
         addRenderableWidget(Button.builder(
                         Component.translatable("screen.infinitestats.pd_spawn_ban.clear"),

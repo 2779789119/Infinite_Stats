@@ -321,6 +321,14 @@ public final class Config {
     public static ForgeConfigSpec.DoubleValue ARMOR_PENETRATION_CAP;
     /** 生命偷取上限（比例，1.0 = 最多吸回等量伤害）。 */
     public static ForgeConfigSpec.DoubleValue LIFE_STEAL_CAP;
+    /** 真伤基数是否取所有来源的最大值（原始快照 / 面板估算 / 事件数值）。 */
+    public static ForgeConfigSpec.BooleanValue TRUE_DAMAGE_BASE_TAKE_MAX;
+    /** 真伤命中后是否对目标施加禁疗（独立功能开关）。 */
+    public static ForgeConfigSpec.BooleanValue TRUE_DAMAGE_BAN_HEALING;
+    /** 真伤禁疗时长（秒）。 */
+    public static ForgeConfigSpec.DoubleValue TRUE_DAMAGE_BAN_HEALING_DURATION;
+    /** 真伤禁疗等级（记录 / 显示用）。 */
+    public static ForgeConfigSpec.IntValue TRUE_DAMAGE_BAN_HEALING_LEVEL;
     /** 闪避率上限（1.0 = 必定闪避）。 */
     public static ForgeConfigSpec.DoubleValue DODGE_CHANCE_CAP;
     /** 格挡率上限（1.0 = 必定格挡）。 */
@@ -407,6 +415,8 @@ public final class Config {
 
     /** 「被动经验」总开关：关掉后在线玩家不再自动获得经验。 */
     public static ForgeConfigSpec.BooleanValue PASSIVE_XP_ENABLED;
+    /** 功能自诊断总开关（默认关；也可用启动参数 -Dinfinitestats.diag=true 打开）。 */
+    public static ForgeConfigSpec.BooleanValue DIAG_ENABLED;
     /** 击杀经验是否也计入「你的召唤物 / 宠物造成的击杀」。 */
     public static ForgeConfigSpec.BooleanValue XP_PER_KILL_COUNT_SUMMONS;
 
@@ -822,6 +832,21 @@ public final class Config {
         LIFE_STEAL_CAP = builder
                 .comment("生命偷取上限（比例）。默认 1.0 = 单次最多吸回与伤害等量的血；调低可压制吸血流。")
                 .defineInRange("lifeStealCap", 1.0D, 0.0D, 10.0D);
+        TRUE_DAMAGE_BASE_TAKE_MAX = builder
+                .comment("真实伤害的基数是否取所有可用来源的最大值（原始伤害快照 / 攻击者面板估算 / 事件数值）。",
+                        "true（默认）= 取最大，被限伤 / 锁血压小的数值不会让真伤缩水；false = 只按旧口径取「快照与面板估算」的较大值。")
+                .define("trueDamageBaseTakeMax", true);
+        TRUE_DAMAGE_BAN_HEALING = builder
+                .comment("真实伤害命中后是否对目标施加「禁疗」（独立功能，默认开启）。",
+                        "开启后：被真伤命中的目标在持续时间内无法通过治疗 / 加血 / 增血恢复生命；",
+                        "本模组自身的回血、吸血、复活等不受限制。关闭则完全不施加禁疗。")
+                .define("trueDamageBanHealing", true);
+        TRUE_DAMAGE_BAN_HEALING_DURATION = builder
+                .comment("真伤禁疗的持续时间（秒）。默认 5 秒。")
+                .defineInRange("trueDamageBanHealingDuration", 5.0D, 0.1D, 3600.0D);
+        TRUE_DAMAGE_BAN_HEALING_LEVEL = builder
+                .comment("真伤禁疗的等级（记录 / 排查用，不做额外倍率）。默认 1。")
+                .defineInRange("trueDamageBanHealingLevel", 1, 1, 10);
         DODGE_CHANCE_CAP = builder
                 .comment("闪避率上限。默认 1.0 = 可以堆到必定闪避。")
                 .defineInRange("dodgeChanceCap", 1.0D, 0.0D, 1.0D);
@@ -965,6 +990,15 @@ public final class Config {
                 .comment("击杀经验是否也计入「你的召唤物 / 宠物造成的击杀」（含铁傀儡、召唤物、驯服宠物等）。",
                         "false（默认）= 只有玩家本人直接造成的击杀才给经验，与原行为一致。")
                 .define("xpPerKillCountSummons", false);
+        builder.pop();
+
+        // ===== 功能自诊断 =====
+        builder.push("Diagnostics");
+        DIAG_ENABLED = builder
+                .comment("功能自诊断总开关（默认关闭）。",
+                        "开启后：未生效的功能 / 判定链以 [InfiniteStats][DIAG] 写入实时日志（同类结论自动聚合去重），",
+                        "并可用 /infstats diag 查询最近结论。也可用启动参数 -Dinfinitestats.diag=true 开启。")
+                .define("diagEnabled", false);
         builder.pop();
 
         SPEC = builder.build();

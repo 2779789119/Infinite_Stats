@@ -14,6 +14,8 @@ import net.minecraftforge.registries.RegistryObject;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * <b>无限魔力</b>：三条互相独立的魔力池一起补，装哪个模组哪个生效、没装的那条零开销。
@@ -31,17 +33,29 @@ import java.util.List;
  * 因此可以「三个模组只装一个」甚至「一个不装」都安全。每个补满动作都是「先读、不满才写」，
  * 避免每 tick 白刷同步包 / 事件。
  * <p>
- * 反射到的成员（已用 {@code javap} 对着整合包里的 {@code irons_spellbooks-1.20.1-3.16.2}、
+ * 反射到的成员（已用 {@code javap} 对着整合包里的 {@code irons_spellbooks-1.20.1-3.4.0.9}、
  * {@code ars_nouveau-1.20.1-4.12.7}、{@code Botania-1.20.1-453} 核对）：
  * <ul>
  *   <li>{@code MagicData#getPlayerMagicData(LivingEntity)} / {@code #getMana()} / {@code #setMana(float)}，
- *       {@code AttributeRegistry#MAX_MANA}（{@code RegistryObject<Attribute>}）；</li>
+ *       {@code AttributeRegistry#MAX_MANA}（{@code RegistryObject<Attribute>}），
+ *       {@code UpdateClient#SendManaUpdate(ServerPlayer, MagicData)}；</li>
  *   <li>{@code CapabilityRegistry#getMana(LivingEntity)}，{@code IManaCap#getCurrentMana/getMaxMana/setMana}；</li>
  *   <li>{@code ManaItemHandler#INSTANCE} / {@code #getManaItems(Player)} / {@code #getManaAccesories(Player)}，
  *       {@code ManaItem#getMana/getMaxMana/addMana(int)}，
  *       {@code XplatAbstractions#INSTANCE.findManaItem(ItemStack)}，
  *       {@code ManaPool#getMaxMana()}，{@code ManaReceiver#getCurrentMana()/receiveMana(int)}。</li>
  * </ul>
+ * <p>
+ * <b>Iron's 的坑（3.4.0.9 实测）</b>：
+ * <ol>
+ *   <li>{@code MagicManager#regenPlayerMana} 只有在 {@code mana != (int) MAX_MANA} 时才回复，
+ *       <b>并顺带发 {@code ClientboundSyncMana}</b>。我们若把服务端法力写满，它下一 tick 就认为
+ *       「已经满了、不用回复」，于是<b>从不发包</b> —— 服务端能无限施法，客户端法力条却停在旧值
+ *       （看起来像联动完全没生效）。所以补满后必须自己调
+ *       {@code UpdateClient#SendManaUpdate} 推一次；</li>
+ *   <li>它算上限用的是 {@code (int) 属性值}，这边必须同口径。按 {@code double} 补（如 100.5）会让它
+ *       每 tick 都判定「没满」→ 重复回复 + 每 tick 一个同步包，而且实际值被它压回 100。</li>
+ * </ol>
  * <p>
  * <b>Botania 的坑</b>：魔力石板（{@code ManaTabletItem}）等物品的 {@code ManaItem} 不是 {@code Item}
  * 自己实现的，而是 Botania 按 {@code ItemStack} 现造一个适配器（{@code ManaTabletItem$ManaItemImpl}），
@@ -85,6 +99,7 @@ public final class ManaCompat {
 
         private static final String MAGIC_DATA = "io.redspace.ironsspellbooks.api.magic.MagicData";
         private static final String ATTRIBUTE_REGISTRY = "io.redspace.ironsspellbooks.api.registry.AttributeRegistry";
+        private static final String UPDATE_CLIENT = "io.redspace.ironsspellbooks.api.util.UpdateClient";
 
         private static boolean resolved;
         private static boolean unavailable;
@@ -94,14 +109,42 @@ public final class ManaCompat {
         private static Method setMana;
         private static Attribute maxManaAttribute;
 
+        /** {@code UpdateClient#SendManaUpdate(ServerPlayer, MagicData)}：客户端法力条的唯一刷新途径。 */
+        private static Method sendManaUpdate;
+
+        /**
+         * 上一次已推给客户端的法力值（取整，与 Iron's 的包字段一致）。
+         * <p>
+         * 只用来做「值没变就不发包」的判重：玩家打一次法术后补满 → 推一次；之后每 tick 都满，
+         * 不再刷包。键是 {@link ServerPlayer} 的弱引用，玩家退出后条目自动回收。
+         */
+        private static final Map<ServerPlayer, Integer> lastPushed = new WeakHashMap<>();
+
         static void fill(ServerPlayer player) {
             if (!resolve()) return;
             try {
                 Object magicData = getPlayerMagicData.invoke(null, player);
+                if (magicData == null) return;
+
                 float mana = (Float) getMana.invoke(magicData);
-                double max = player.getAttributeValue(maxManaAttribute);
-                if (max > 0 && mana < max) {
+
+                // 与 Iron's 完全同口径：MagicManager#regenPlayerMana 用 (int) 属性值当上限。
+                // 用 double 补的话，小数部分会让对方每 tick 都认为「没满」并反复回复 / 发包，
+                // 实际值还会被它压回整数。
+                int max = (int) player.getAttributeValue(maxManaAttribute);
+                if (max > 0 && mana != (float) max) {
                     setMana.invoke(magicData, (float) max);
+                    mana = max;
+                }
+
+                // 值变了才推。首次进入也推一次：把客户端登录时可能残留的旧值校准成服务端的真实值。
+                int shown = Math.round(mana);
+                Integer previous = lastPushed.get(player);
+                if (previous != null && previous == shown) return;
+
+                if (sendManaUpdate != null) {
+                    sendManaUpdate.invoke(null, player, magicData);
+                    lastPushed.put(player, shown);
                 }
             } catch (Throwable ignored) {
                 // 静默跳过这一帧
@@ -126,6 +169,15 @@ public final class ManaCompat {
                         unavailable = true;
                         return false;
                     }
+
+                    // 同步这半边单独 try：老版本（或 API 变动）取不到也不影响「服务端补满」本身。
+                    try {
+                        sendManaUpdate = Class.forName(UPDATE_CLIENT)
+                                .getMethod("SendManaUpdate", ServerPlayer.class, magicData);
+                    } catch (Throwable ignored) {
+                        sendManaUpdate = null;
+                    }
+
                     resolved = true;
                 } catch (Throwable t) {
                     unavailable = true;

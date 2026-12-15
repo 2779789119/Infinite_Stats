@@ -2,6 +2,7 @@ package com.infinitestats.client;
 
 import com.infinitestats.network.EditItemMetaPacket;
 import com.infinitestats.network.NetworkHandler;
+import com.infinitestats.util.CompoundTagUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -103,15 +104,15 @@ public class EditItemMetaScreen extends PanelScreen {
         countInput = Integer.toString(curCount);
 
         CompoundTag tag = stack.getTag();
-        if (tag != null && tag.contains("display", Tag.TAG_COMPOUND)) {
-            CompoundTag display = tag.getCompound("display");
-            if (display.contains("Name", Tag.TAG_STRING)) {
+        CompoundTag display = CompoundTagUtils.getCompoundOrNull(tag, "display");
+        if (display != null) {
+            CompoundTagUtils.getOptionalString(display, "Name").ifPresent(json -> {
                 try {
-                    Component c = Component.Serializer.fromJson(display.getString("Name"));
+                    Component c = Component.Serializer.fromJson(json);
                     if (c != null) nameInit = c.getString();
                 } catch (Exception ignored) { }
-            }
-            if (display.contains("Lore", Tag.TAG_LIST)) {
+            });
+            if (CompoundTagUtils.containsList(display, "Lore")) {
                 var lore = display.getList("Lore", Tag.TAG_STRING);
                 for (int i = 0; i < lore.size(); i++) {
                     try {

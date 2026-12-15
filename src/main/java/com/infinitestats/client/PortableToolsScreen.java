@@ -66,7 +66,8 @@ public final class PortableToolsScreen extends PanelScreen {
             "portable_loom",
             "portable_cartography",
             "portable_grindstone",
-            "portable_brewing");
+            "portable_brewing",
+            "portable_salvage");
 
 
     @Override

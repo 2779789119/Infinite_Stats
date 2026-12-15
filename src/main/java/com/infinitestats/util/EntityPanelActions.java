@@ -117,7 +117,7 @@ public final class EntityPanelActions {
     /** 回满血（含吸收伤害之外的部分，只补到上限）。 */
     public static boolean heal(LivingEntity target) {
         if (target.getHealth() >= target.getMaxHealth()) return false;
-        target.setHealth(target.getMaxHealth());
+        com.infinitestats.handler.BanHealingHandler.setHealthBypassed(target, target.getMaxHealth());
         return true;
     }
 

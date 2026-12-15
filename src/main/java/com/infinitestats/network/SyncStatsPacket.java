@@ -39,10 +39,18 @@ public final class SyncStatsPacket {
     private Set<String> autoDepositBlacklist;
     private Set<String> autoDepositWhitelist;
     private Set<String> disabledStats;
-    private Set<String> attackEffects;
-    private boolean attackEffectsSelf;
-    private int attackEffectDuration;
-    private int attackEffectAmplifier;
+    private Set<String> attackEffectsSelf;
+    private Set<String> attackEffectsTarget;
+    private int attackEffectDurationSelf;
+    private int attackEffectAmplifierSelf;
+    private int attackEffectDurationTarget;
+    private int attackEffectAmplifierTarget;
+    /** 随身工作台取出成品后是否自动补料 */
+    private boolean craftingAutoRefill;
+    /** 原版工作台 / 背包 2×2 取出成品后是否自动补料 */
+    private boolean gridAutoRefill;
+    /** 打开箱子这类容器时是否自动把容器物品收进无尽背包 */
+    private boolean containerAutoDeposit;
 
     /**
      * 从快照创建
@@ -65,10 +73,15 @@ public final class SyncStatsPacket {
         this.autoDepositBlacklist = snapshot.autoDepositBlacklist;
         this.autoDepositWhitelist = snapshot.autoDepositWhitelist;
         this.disabledStats = snapshot.disabledStats;
-        this.attackEffects = snapshot.attackEffects;
         this.attackEffectsSelf = snapshot.attackEffectsSelf;
-        this.attackEffectDuration = snapshot.attackEffectDuration;
-        this.attackEffectAmplifier = snapshot.attackEffectAmplifier;
+        this.attackEffectsTarget = snapshot.attackEffectsTarget;
+        this.attackEffectDurationSelf = snapshot.attackEffectDurationSelf;
+        this.attackEffectAmplifierSelf = snapshot.attackEffectAmplifierSelf;
+        this.attackEffectDurationTarget = snapshot.attackEffectDurationTarget;
+        this.attackEffectAmplifierTarget = snapshot.attackEffectAmplifierTarget;
+        this.craftingAutoRefill = snapshot.craftingAutoRefill;
+        this.gridAutoRefill = snapshot.gridAutoRefill;
+        this.containerAutoDeposit = snapshot.containerAutoDeposit;
     }
 
     /**
@@ -143,13 +156,23 @@ public final class SyncStatsPacket {
         this.disabledStats = new HashSet<>();
         for (int i = 0; i < disabledCount; i++) disabledStats.add(buf.readUtf());
 
-        // 读取攻击附带效果
-        this.attackEffects = new HashSet<>();
-        int attackEffectCount = buf.readVarInt();
-        for (int i = 0; i < attackEffectCount; i++) attackEffects.add(buf.readUtf());
-        this.attackEffectsSelf = buf.readBoolean();
-        this.attackEffectDuration = buf.readVarInt();
-        this.attackEffectAmplifier = buf.readVarInt();
+        // 读取攻击附带效果（作用自身 / 作用目标两张独立名单）
+        this.attackEffectsSelf = new HashSet<>();
+        int attackSelfCount = buf.readVarInt();
+        for (int i = 0; i < attackSelfCount; i++) attackEffectsSelf.add(buf.readUtf());
+        this.attackEffectsTarget = new HashSet<>();
+        int attackTargetCount = buf.readVarInt();
+        for (int i = 0; i < attackTargetCount; i++) attackEffectsTarget.add(buf.readUtf());
+        this.attackEffectDurationSelf = buf.readVarInt();
+        this.attackEffectAmplifierSelf = buf.readVarInt();
+        this.attackEffectDurationTarget = buf.readVarInt();
+        this.attackEffectAmplifierTarget = buf.readVarInt();
+
+        // 读取两个自动补料开关（老服务端不发这两个字节时走默认开启）
+        this.craftingAutoRefill = buf.readableBytes() > 0 ? buf.readBoolean() : true;
+        this.gridAutoRefill = buf.readableBytes() > 0 ? buf.readBoolean() : true;
+        // 老服务端不发这个字节：容器自动存入默认关
+        this.containerAutoDeposit = buf.readableBytes() > 0 && buf.readBoolean();
     }
 
     /**
@@ -221,13 +244,23 @@ public final class SyncStatsPacket {
         buf.writeVarInt(disabled.size());
         for (String id : disabled) buf.writeUtf(id);
 
-        // 写入攻击附带效果
-        Set<String> attack = msg.attackEffects != null ? msg.attackEffects : Set.of();
-        buf.writeVarInt(attack.size());
-        for (String id : attack) buf.writeUtf(id);
-        buf.writeBoolean(msg.attackEffectsSelf);
-        buf.writeVarInt(msg.attackEffectDuration);
-        buf.writeVarInt(msg.attackEffectAmplifier);
+        // 写入攻击附带效果（作用自身 / 作用目标两张独立名单）
+        Set<String> attackSelf = msg.attackEffectsSelf != null ? msg.attackEffectsSelf : Set.of();
+        buf.writeVarInt(attackSelf.size());
+        for (String id : attackSelf) buf.writeUtf(id);
+        Set<String> attackTarget = msg.attackEffectsTarget != null ? msg.attackEffectsTarget : Set.of();
+        buf.writeVarInt(attackTarget.size());
+        for (String id : attackTarget) buf.writeUtf(id);
+        buf.writeVarInt(msg.attackEffectDurationSelf);
+        buf.writeVarInt(msg.attackEffectAmplifierSelf);
+        buf.writeVarInt(msg.attackEffectDurationTarget);
+        buf.writeVarInt(msg.attackEffectAmplifierTarget);
+
+        // 两个自动补料开关
+        buf.writeBoolean(msg.craftingAutoRefill);
+        buf.writeBoolean(msg.gridAutoRefill);
+        // 容器自动存入开关
+        buf.writeBoolean(msg.containerAutoDeposit);
     }
 
     /**
@@ -265,10 +298,15 @@ public final class SyncStatsPacket {
                         msg.autoDepositBlacklist,
                         msg.autoDepositWhitelist,
                         msg.disabledStats,
-                        msg.attackEffects,
                         msg.attackEffectsSelf,
-                        msg.attackEffectDuration,
-                        msg.attackEffectAmplifier
+                        msg.attackEffectsTarget,
+                        msg.attackEffectDurationSelf,
+                        msg.attackEffectAmplifierSelf,
+                        msg.attackEffectDurationTarget,
+                        msg.attackEffectAmplifierTarget,
+                        msg.craftingAutoRefill,
+                        msg.gridAutoRefill,
+                        msg.containerAutoDeposit
                 );
                 stats.restoreFromSnapshot(snapshot);
             });
@@ -297,10 +335,15 @@ public final class SyncStatsPacket {
                 autoDepositBlacklist,
                 autoDepositWhitelist,
                 disabledStats,
-                attackEffects,
                 attackEffectsSelf,
-                attackEffectDuration,
-                attackEffectAmplifier
+                attackEffectsTarget,
+                attackEffectDurationSelf,
+                attackEffectAmplifierSelf,
+                attackEffectDurationTarget,
+                attackEffectAmplifierTarget,
+                craftingAutoRefill,
+                gridAutoRefill,
+                containerAutoDeposit
         );
     }
 }

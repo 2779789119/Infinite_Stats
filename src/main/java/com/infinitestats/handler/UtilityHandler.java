@@ -103,6 +103,14 @@ public class UtilityHandler implements StatEffectHandler {
             t.printStackTrace();
         }
 
+        // 容器自动存入：打开箱子这类纯存储容器时，把里面的物品持续收进无尽背包
+        // （容器界面「存」按钮下方的开关，内部 0.5 秒节流）
+        try {
+            com.infinitestats.bag.ContainerAutoDeposit.tick(player, stats, tickCount);
+        } catch (Throwable t) {
+            t.printStackTrace();
+        }
+
         // 交易即刻补货：正在与村民交易时把已消耗的条目立刻补满
         if (tickCount % 5 == 0 && stats.isToggleActive("trade_restock")) {
             try {
@@ -636,7 +644,10 @@ public class UtilityHandler implements StatEffectHandler {
             // 主方块：接管时才由本模组破坏（并额外产出成品 / 直接进背包），否则原封不动交给原版
             if (takeover) {
                 event.setCanceled(true);
-                breakBlock(player, level, pos, state, tool, true, event.getExpToDrop(), cfg, autoSmelt);
+                // 接管失败（掉落取不出来）就把事件恢复，交回原版破坏，避免这一格变成「挖了不掉」
+                if (!breakBlock(player, level, pos, state, tool, true, event.getExpToDrop(), cfg, autoSmelt)) {
+                    event.setCanceled(false);
+                }
             }
 
             if (!veinMiner) return;
@@ -662,7 +673,9 @@ public class UtilityHandler implements StatEffectHandler {
                         // 幸运方块 / 随机矿石：交回原版，随机奖励才会触发
                         if (!player.gameMode.destroyBlock(target)) continue;
                     } else {
-                        breakBlock(player, level, target, targetState, current, false, 0, cfg, autoSmelt);
+                        if (!breakBlock(player, level, target, targetState, current, false, 0, cfg, autoSmelt)) {
+                            continue;
+                        }
                     }
                 } else {
                     // 走完整原版流程：其他模组的破坏事件与保护、统计、耐久、经验都由原版负责
@@ -698,12 +711,25 @@ public class UtilityHandler implements StatEffectHandler {
      * 自动冶炼是**额外产出**：手挖的那一格与被连锁带走的方块一视同仁 —— 原矿照掉，
      * 另加一份（有熔炼配方的给成品，没有配方的原样再给一份原矿）。
      */
-    private static void breakBlock(ServerPlayer player, ServerLevel level, BlockPos pos, BlockState state,
+    private static boolean breakBlock(ServerPlayer player, ServerLevel level, BlockPos pos, BlockState state,
             ItemStack tool, boolean primary, int expFromEvent, VeinMinerConfig cfg, boolean autoSmelt) {
-        List<ItemStack> drops = Block.getDrops(state, level, pos,
-                level.getBlockEntity(pos), player, tool);
+        // 没有掉落表的方块（不少模组方块就是这样）会拿到 Collections.emptyList() 这类不可变列表，
+        // 后面追加冶炼产出时 addAll 会抛 UnsupportedOperationException。异常从 BreakEvent 里冒出去
+        // 会中断整次方块破坏 —— 表现就是「方块挖了不掉东西」。所以先复制成可写列表。
+        List<ItemStack> drops;
+        try {
+            drops = new ArrayList<>(Block.getDrops(state, level, pos,
+                    level.getBlockEntity(pos), player, tool));
+        } catch (RuntimeException e) {
+            // 掉落都算不出来：返回 false，由调用方交回原版流程处理这一格
+            return false;
+        }
         if (autoSmelt && !hasSilkTouch(tool)) {
-            addSmeltedDrops(drops, level);
+            try {
+                addSmeltedDrops(drops, level);
+            } catch (RuntimeException e) {
+                // 冶炼计算失败就只发原始掉落，不能因此让方块挖不掉
+            }
         }
 
         level.destroyBlock(pos, false, player);
@@ -727,6 +753,7 @@ public class UtilityHandler implements StatEffectHandler {
         if (tool.isDamageableItem()) {
             tool.hurtAndBreak(1, player, p -> p.broadcastBreakEvent(EquipmentSlot.MAINHAND));
         }
+        return true;
     }
 
     private static boolean hasSilkTouch(ItemStack tool) {

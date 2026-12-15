@@ -25,6 +25,10 @@ import java.util.Collection;
  * <p>
  * 目标类在 FTB Quests 里，模组没装时由 {@code InfiniteStatsMixinPlugin} 直接跳过；
  * 方法名对不上时注入失败也不会崩（{@code defaultRequire: 0}），最坏情况就是本联动不生效。
+ * <p>
+ * 注意：这两个取值方法<b>从 FTB Quests 2001.4.14 才有</b>。更早的 2001.x 里任务自己遍历
+ * {@code player.getInventory().items}，没有可追加的出口，那部分由 {@code FtbTaskCompat}
+ * 在 {@code submitTask} 结束后补算（见 {@link FtbQuestsCompat#hasInventorySummaryApi()}）。
  */
 @Mixin(value = FTBQuestsInventoryListener.class, remap = false)
 public class FtbQuestsInventoryMixin {

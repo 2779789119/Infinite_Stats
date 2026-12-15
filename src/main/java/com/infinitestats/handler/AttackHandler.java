@@ -30,6 +30,7 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -83,16 +84,32 @@ public class AttackHandler implements StatEffectHandler {
     private static final ThreadLocal<Map<LivingEntity, Map<DamageSource, Float>>> RAW_HURT =
             ThreadLocal.withInitial(IdentityHashMap::new);
 
+    /**
+     * 把伤害数值归一：NaN 视为「没有伤害」，无穷大夹到 float 上限。
+     * <p>
+     * 无限加点允许把攻击力推到 float 精度之外，这时属性读取会返回
+     * {@link Float#POSITIVE_INFINITY}。直接丢弃的表现是「点得越高真伤反而消失」；
+     * 夹到上限后，后续 {@code hp - dmg} 用 double 计算仍是有限负数，判死逻辑照常工作。
+     */
+    public static float sanitizeAmount(float amount) {
+        if (Float.isNaN(amount) || amount <= 0) return 0;
+        return Float.isInfinite(amount) ? Float.MAX_VALUE : amount;
+    }
+
     public static float calculateTrueDamage(PlayerStats stats, float baseDamage) {
         float percent = stats.getStatValue("true_damage");
-        if (baseDamage <= 0 || percent <= 0 || !Float.isFinite(baseDamage) || !Float.isFinite(percent)) return 0;
-        return (float) Math.min(Float.MAX_VALUE, (double) baseDamage * percent);
+        // 只挡 NaN 与非正数：Infinity 是「伤害高到溢出」，必须继续算，不能当成无伤害
+        if (!(baseDamage > 0) || !(percent > 0) || Float.isNaN(percent)) return 0;
+        double dmg = (double) sanitizeAmount(baseDamage) * percent;
+        if (Double.isNaN(dmg)) return 0;
+        return (float) Math.min(Float.MAX_VALUE, dmg);
     }
 
     /** 记录本次 hurt 的原始伤害（HIGHEST 阶段）。 */
     public static void rememberRawHurt(LivingEntity target, DamageSource source, float amount) {
-        if (!Float.isFinite(amount) || amount < 0) return;
-        RAW_HURT.get().computeIfAbsent(target, ignored -> new IdentityHashMap<>()).put(source, amount);
+        float value = sanitizeAmount(amount);
+        if (value <= 0) return;
+        RAW_HURT.get().computeIfAbsent(target, ignored -> new IdentityHashMap<>()).put(source, value);
     }
 
     /** 取走本次 hurt 的原始伤害快照；没有快照时返回 0，调用方回退到事件里的数值。 */
@@ -120,7 +137,8 @@ public class AttackHandler implements StatEffectHandler {
         base *= player.getAttackStrengthScale(0.5f);
         base += net.minecraft.world.item.enchantment.EnchantmentHelper
                 .getDamageBonus(player.getMainHandItem(), target.getMobType());
-        return Float.isFinite(base) && base > 0 ? base : 0;
+        // 面板估算同样是「越高越可能溢出」，溢出按上限算，不要回落到 0
+        return sanitizeAmount(base);
     }
 
     /**
@@ -133,21 +151,49 @@ public class AttackHandler implements StatEffectHandler {
     public static float calculateProjectedTrueDamage(ServerPlayer player, PlayerStats stats,
                                                      net.minecraftforge.event.entity.living.LivingHurtEvent event) {
         float raw = takeRawHurt(event.getEntity(), event.getSource());
-        if (!(raw > 0)) raw = event.getAmount();
-        boolean melee = event.getSource().getDirectEntity() instanceof ServerPlayer;
-        if (melee) raw = Math.max(raw, estimateMeleeDamage(player, event.getEntity()));
+        float base = resolveTrueDamageBase(player, event.getEntity(), event.getSource(), raw, event.getAmount());
         boolean isProjectile = event.getSource().getDirectEntity() instanceof Projectile;
         boolean isFullAttack = player.getAttackStrengthScale(0.5f)
                 > com.infinitestats.Config.FULL_CHARGE_THRESHOLD.get().floatValue();
-        float projected = raw
+        float projected = base
                 * calculateCritMultiplier(player, stats, isFullAttack)
                 * calculateProjectileBonus(stats, isProjectile);
         return calculateTrueDamage(stats, projected);
     }
 
+    /**
+     * 真伤基数解析：取所有可用来源的最大值。
+     * <p>
+     * 可用来源：HIGHEST 阶段的原始伤害快照（可能已被目标 hurt() 钳过）、攻击者面板估算、
+     * 事件里的数值（{@code eventAmount}，回退 / 参与取大）。配置
+     * {@code Combat.trueDamageBaseTakeMax} 关闭时退回旧口径（快照与近战面板估算取大）。
+     *
+     * @param rawBase     {@link #takeRawHurt} 取出的原始快照，可为 0（表示缺失）
+     * @param eventAmount 事件里读到的数值，作为回退来源
+     */
+    public static float resolveTrueDamageBase(ServerPlayer player, LivingEntity target,
+                                              DamageSource source, float rawBase, float eventAmount) {
+        float base = sanitizeAmount(rawBase > 0 ? rawBase : eventAmount);
+        boolean melee = source != null && source.getDirectEntity() instanceof ServerPlayer;
+        if (melee) {
+            base = Math.max(base, estimateMeleeDamage(player, target));
+        }
+        boolean takeMax;
+        try {
+            takeMax = com.infinitestats.Config.TRUE_DAMAGE_BASE_TAKE_MAX.get();
+        } catch (Throwable ignored) {
+            takeMax = true;
+        }
+        if (takeMax && eventAmount > 0) {
+            base = Math.max(base, sanitizeAmount(eventAmount));
+        }
+        return sanitizeAmount(base);
+    }
+
     public static void rememberTrueDamage(LivingEntity target, DamageSource source, float amount) {
-        if (amount <= 0 || !Float.isFinite(amount)) return;
-        PENDING_TRUE_DAMAGE.get().computeIfAbsent(target, ignored -> new IdentityHashMap<>()).put(source, amount);
+        float value = sanitizeAmount(amount);
+        if (value <= 0) return;
+        PENDING_TRUE_DAMAGE.get().computeIfAbsent(target, ignored -> new IdentityHashMap<>()).put(source, value);
     }
 
     public static float takeTrueDamage(LivingEntity target, DamageSource source) {
@@ -162,6 +208,7 @@ public class AttackHandler implements StatEffectHandler {
     public static void clearPendingTrueDamage() {
         PENDING_TRUE_DAMAGE.remove();
         RAW_HURT.remove();
+        clearExtraStrikeBudget();
     }
 
     @Override
@@ -261,7 +308,7 @@ public class AttackHandler implements StatEffectHandler {
         float lifeSteal = Math.min(stats.getStatValue(StatType.fromId("life_steal")),
                 com.infinitestats.Config.LIFE_STEAL_CAP.get().floatValue());
         if (lifeSteal > 0 && damageAmount > 0) {
-            player.heal(damageAmount * lifeSteal);
+            BanHealingHandler.healBypassed(player, damageAmount * lifeSteal);
         }
     }
 
@@ -297,7 +344,8 @@ public class AttackHandler implements StatEffectHandler {
         }
 
         if (totalAoeDamage > 0) {
-            player.heal((float) (totalAoeDamage * com.infinitestats.Config.AOE_LIFE_STEAL_HEAL_RATIO.get()));
+            BanHealingHandler.healBypassed(player,
+                    (float) (totalAoeDamage * com.infinitestats.Config.AOE_LIFE_STEAL_HEAL_RATIO.get()));
         }
     }
 
@@ -335,38 +383,77 @@ public class AttackHandler implements StatEffectHandler {
      * @param attacker 伤害归属玩家，不可为 null（真伤只在玩家攻击分支里产生）
      */
     public static void applyUnavoidableTrueDamage(LivingEntity target, float amount, ServerPlayer attacker) {
-        if (attacker == null || amount <= 0 || !Float.isFinite(amount)) return;
-        if (target.isRemoved() || target.isDeadOrDying()) return;
+        // 只挡 NaN / <=0。无穷伤害（攻击力被点到 float 溢出）必须照常结算 —— 以前这里的
+        // !Float.isFinite 把 Infinity 一起丢掉了，表现为「伤害越点越高，真伤反而消失」。
+        if (attacker == null || target == null) return;
+        // 夹成 final：下面的 lambda 要捕获这个值
+        final float dmg = sanitizeAmount(amount);
+        if (dmg <= 0) return;
+        if (target.isRemoved()) return;
+        final boolean playerTarget = target instanceof ServerPlayer;
+        if (playerTarget && target.isDeadOrDying()) return;
+
         double hp = target.getHealth();
-        if (hp <= 0) return;
+        if (hp <= 0) {
+            // 非玩家目标已进入濒死 / 血量被锁 0 但尚未移除（锁血、复活词条挂在死亡边界等）：
+            // 跳过 isDeadOrDying 的提前 return，直接强制收尾（已处于正常死亡动画 DYING 姿态的除外）。
+            if (!playerTarget && target.getPose() != Pose.DYING) {
+                if (DEBUG_TRUE_DAMAGE) {
+                    System.out.println("[InfiniteStats][TrueDamage] locked-dead target="
+                            + target.getName().getString() + " hp=" + hp + " -> forceKill");
+                }
+                forceKill(target, attacker);
+            }
+            return;
+        }
 
         DamageSource source = attacker.damageSources().playerAttack(attacker);
 
         if (target instanceof ServerPlayer victim) {
             // 格挡：真伤是直接 setHealth 扣血、完全不走 hurt() 的实现，攻击层的格挡判定接不到，
             // 必须在这里补一次。挡住就直接返回 —— 血量一点不动，也不会调用 die。
-            byte avoid = victim.getCapability(com.infinitestats.stats.PlayerStatsProvider.PLAYER_STATS)
-                    .map(stats -> DefenseHandler.tryAvoid(victim, stats, source))
-                    .orElse(DefenseHandler.AVOID_NONE);
-            if (avoid != DefenseHandler.AVOID_NONE) return;
+            var statsOpt = victim.getCapability(com.infinitestats.stats.PlayerStatsProvider.PLAYER_STATS);
+            PlayerStats victimStats = statsOpt.orElse(null);
+            byte avoid = victimStats != null ? DefenseHandler.tryAvoid(victim, victimStats, source)
+                    : DefenseHandler.AVOID_NONE;
+            if (avoid != DefenseHandler.AVOID_NONE) {
+                if (victimStats != null) {
+                    // 真伤被闪避 / 格挡时同样触发反伤（与普通攻击的闪避 / 格挡口径一致）
+                    DefenseHandler.applyAvoidReflection(victim, victimStats, dmg, source);
+                }
+                if (DEBUG_TRUE_DAMAGE) {
+                    System.out.println("[InfiniteStats][TrueDamage] player-target blocked target="
+                            + victim.getName().getString() + " by="
+                            + (avoid == DefenseHandler.AVOID_DODGE ? "dodge" : "block"));
+                }
+                return;
+            }
 
             // 真伤穿盾：按「不扣吸收护盾」的口径判致死，否则有盾挡着也会白耗一次复活冷却。
             boolean revived = victim.getCapability(com.infinitestats.stats.PlayerStatsProvider.PLAYER_STATS)
                     .map(stats -> DefenseHandler.handleLethalDamage(
-                            victim, stats, (float) Math.min(hp, amount), false))
+                            victim, stats, (float) Math.min(hp, dmg), false))
                     .orElse(false);
-            if (revived) return;
+            if (revived) {
+                if (DEBUG_TRUE_DAMAGE) {
+                    System.out.println("[InfiniteStats][TrueDamage] player-target lethal-prevented target="
+                            + victim.getName().getString() + " dmg=" + dmg);
+                }
+                return;
+            }
 
-            victim.setHealth((float) Math.max(0.0, hp - amount));
+            victim.setHealth((float) Math.max(0.0, hp - dmg));
             if (victim.getHealth() <= 0.0F) {
                 victim.setLastHurtByPlayer(attacker);
                 victim.die(source);
+            } else {
+                applyBanHealingIfEnabled(victim);
             }
             return;
         }
 
         // 期望血量：伤害高于当前血量时直接 clamp 到 0，下面的校验必须拿这个值来比。
-        double expected = Math.max(0.0, hp - amount);
+        double expected = Math.max(0.0, hp - dmg);
         target.setHealth((float) expected);
         // 校验直接扣血是否真的生效：个别模组的 Boss 会锁血 / 在 setHealth 上做手脚
         // （实测 LegendaryMonsters 的坠落圣骑：setHealth 之后血量纹丝不动，而 hurt() 照常结算）。
@@ -378,10 +465,34 @@ public class AttackHandler implements StatEffectHandler {
         // LivingAttackEvent 的免死 / 复活 / 掉落保护逻辑，随后又被 forceKill 强杀移除，
         // 表现就是「真伤一高，实体直接消失且没有掉落」。
         if (target.getHealth() > expected + 1.0E-4) {
-            hurtAsFallback(target, amount, attacker);
+            hurtAsFallback(target, dmg, attacker);
         }
         if (target.getHealth() <= 0.0F) {
             forceKill(target, attacker);
+        } else if (!target.isRemoved()) {
+            applyBanHealingIfEnabled(target);
+        }
+        if (DEBUG_TRUE_DAMAGE) {
+            System.out.println("[InfiniteStats][TrueDamage] landed target=" + target.getName().getString()
+                    + " dmg=" + dmg + " hp=" + hp + "->" + target.getHealth()
+                    + " removed=" + target.isRemoved() + " pose=" + target.getPose());
+        }
+    }
+
+    /** 真伤落地成功后按配置施加禁疗（独立功能，过期自动清除）。 */
+    private static void applyBanHealingIfEnabled(LivingEntity target) {
+        try {
+            if (!com.infinitestats.Config.TRUE_DAMAGE_BAN_HEALING.get()) return;
+            if (target == null || target.isRemoved() || target.getHealth() <= 0) return;
+            double seconds = com.infinitestats.Config.TRUE_DAMAGE_BAN_HEALING_DURATION.get();
+            int level = com.infinitestats.Config.TRUE_DAMAGE_BAN_HEALING_LEVEL.get();
+            BanHealingHandler.applyBan(target, seconds, level);
+            if (DEBUG_TRUE_DAMAGE) {
+                System.out.println("[InfiniteStats][TrueDamage] ban-healing applied target="
+                        + target.getName().getString() + " seconds=" + seconds + " level=" + level);
+            }
+        } catch (Throwable ignored) {
+            // 禁疗失败不影响真伤本身
         }
     }
 
@@ -398,7 +509,10 @@ public class AttackHandler implements StatEffectHandler {
      * </ul>
      */
     private static void hurtAsFallback(LivingEntity target, float amount, ServerPlayer attacker) {
-        if (amount <= 0 || !Float.isFinite(amount)) return;
+        // 同上：NaN 丢掉，溢出夹到上限 —— 兜底路径本身就是给「setHealth 被锁」的目标用的，
+        // 把无穷伤害丢掉等于在这类目标身上双重失效。
+        amount = sanitizeAmount(amount);
+        if (amount <= 0) return;
         var holder = attacker.level().registryAccess().registryOrThrow(Registries.DAMAGE_TYPE)
                 .getHolderOrThrow(DIRECT_DAMAGE);
         DamageSource source = new DamageSource(holder, attacker, attacker);
@@ -541,6 +655,9 @@ public class AttackHandler implements StatEffectHandler {
      * 又让死亡经由 die(playerSource) 正确归属玩家（掉落 + 成就都正常）。
      */
     private static void applyDirectDamage(ServerPlayer player, LivingEntity target, float amount) {
+        // NaN 与 <=0 一起挡；溢出夹到 float 上限再走 —— 不夹的话任何「先减后比」的中间环节
+        // 都会拿到 -Inf 甚至 NaN，结果不可预期。
+        amount = sanitizeAmount(amount);
         if (amount <= 0) return;
         var holder = player.level().registryAccess().registryOrThrow(Registries.DAMAGE_TYPE)
                 .getHolderOrThrow(DIRECT_DAMAGE);
@@ -612,7 +729,8 @@ public class AttackHandler implements StatEffectHandler {
     }
 
     /**
-     * 攻击附带效果：命中时把「攻击效果」界面里勾选的效果施加到目标（或自己）。
+     * 攻击附带效果：命中时把「攻击效果」界面里两张表勾选的效果分别施加出去 ——
+     * 「作用于自身」的给自己，「作用于目标」的给被打中的生物，两边同时结算。
      * <p>
      * <b>刻意不走 {@link LivingEntity#addEffect}</b>：那条路径会先过 {@code canBeAffected}
      * （其它模组的免疫 / 效果过滤在 {@code MobEffectEvent.Applicable} 里直接拒绝），
@@ -633,27 +751,33 @@ public class AttackHandler implements StatEffectHandler {
 
         APPLYING_ATTACK_EFFECTS.set(true);
         try {
-            LivingEntity receiver = stats.isAttackEffectsSelf() ? player : target;
-            if (receiver == null || !receiver.isAlive()) return;
-
-            int duration = stats.getAttackEffectDuration();
-            int amplifier = stats.getAttackEffectAmplifier();
-
-            for (String id : stats.getAttackEffects()) {
-                ResourceLocation rl = ResourceLocation.tryParse(id);
-                if (rl == null) continue;
-                net.minecraft.world.effect.MobEffect effect =
-                        net.minecraftforge.registries.ForgeRegistries.MOB_EFFECTS.getValue(rl);
-                if (effect == null) continue;
-
-                if (effect.isInstantenous()) {
-                    effect.applyInstantenousEffect(player, player, receiver, amplifier, 1.0);
-                } else {
-                    forceApplyEffect(receiver, player, effect, duration, amplifier);
-                }
-            }
+            // 两张表独立结算，各用自己的持续时长与等级：一张给玩家本人，一张给被打中的生物。
+            applyEffectTable(player, stats.getAttackEffectsSelf(), player,
+                    stats.getAttackEffectDuration(true), stats.getAttackEffectAmplifier(true));
+            applyEffectTable(player, stats.getAttackEffectsTarget(), target,
+                    stats.getAttackEffectDuration(false), stats.getAttackEffectAmplifier(false));
         } finally {
             APPLYING_ATTACK_EFFECTS.set(false);
+        }
+    }
+
+    /** 把一张效果表施加到指定接收者身上（空表 / 已死亡直接跳过）。 */
+    private static void applyEffectTable(ServerPlayer applier, Set<String> effectIds,
+                                         LivingEntity receiver, int duration, int amplifier) {
+        if (effectIds.isEmpty() || receiver == null || !receiver.isAlive()) return;
+
+        for (String id : effectIds) {
+            ResourceLocation rl = ResourceLocation.tryParse(id);
+            if (rl == null) continue;
+            net.minecraft.world.effect.MobEffect effect =
+                    net.minecraftforge.registries.ForgeRegistries.MOB_EFFECTS.getValue(rl);
+            if (effect == null) continue;
+
+            if (effect.isInstantenous()) {
+                effect.applyInstantenousEffect(applier, applier, receiver, amplifier, 1.0);
+            } else {
+                forceApplyEffect(receiver, applier, effect, duration, amplifier);
+            }
         }
     }
 
@@ -698,6 +822,29 @@ public class AttackHandler implements StatEffectHandler {
         // 不经过 canBeAffected / MobEffectEvent.Added。
         ((LivingEntityAccessor) receiver).infinitestats$onEffectAdded(instance, applier);
     }
+
+    /**
+     * 「额外打击」的重入标记。
+     * <p>
+     * 额外打击是从 {@code LivingDamageEvent} 里直接 {@code setHealth} 扣血的。部分模组的实体
+     * 在血量变化时会走自定义结算并再次触发伤害事件，若不加锁，一次额外打击会嵌套出下一次，
+     * 形成同步无限递归（服务端主线程直接卡死）。
+     */
+    private static final ThreadLocal<Boolean> EXTRA_STRIKE_ACTIVE =
+            ThreadLocal.withInitial(() -> false);
+
+    /**
+     * 单 tick 内「额外打击」最多结算的次数。
+     * <p>
+     * 诡厄巫法这类 AOE / 持续法术会在同一 tick 对大量目标反复触发 {@code LivingDamageEvent}，
+     * 每次都跑一遍额外打击循环。正常战斗一 tick 也就几次伤害，256 的上限完全够用；
+     * 只有异常爆发时才会被限流，避免主线程被拖到几百 tick 落后。
+     */
+    private static final int MAX_EXTRA_STRIKES_PER_TICK = 256;
+
+    /** 本 tick 已结算的额外打击次数（server tick 末清零）。 */
+    private static final ThreadLocal<Integer> EXTRA_STRIKES_THIS_TICK =
+            ThreadLocal.withInitial(() -> 0);
 
     /** 「额外打击」的次数兜底上限（配置缺失时使用）。 */
     public static final int MAX_EXTRA_STRIKES = 8;
@@ -747,21 +894,42 @@ public class AttackHandler implements StatEffectHandler {
      * @param baseDamage 本次实际造成的伤害（已扣除护甲与减伤，取 {@code LivingDamageEvent#getAmount()}）
      */
     public static void applyExtraStrikes(PlayerStats stats, float baseDamage, LivingEntity target) {
-        int strikes = extraStrikeCount(stats);
-        if (strikes <= 0 || !(baseDamage > 0) || !Float.isFinite(baseDamage)) return;
+        // 重入保护：setHealth 扣血在部分模组上会间接触发新的伤害事件，
+        // 不加锁就会把一次额外打击嵌套成无限递归，直接卡死服务端主线程。
+        if (EXTRA_STRIKE_ACTIVE.get()) return;
+        EXTRA_STRIKE_ACTIVE.set(true);
+        try {
+            // 单 tick 预算：AOE / 持续法术会在同一 tick 命中大量目标，
+            // 逐个跑额外打击循环会把主线程拖垮。超出预算时本次不结算，
+            // 主伤害与真伤不受影响，下一 tick 自动恢复。
+            int used = EXTRA_STRIKES_THIS_TICK.get();
+            if (used >= MAX_EXTRA_STRIKES_PER_TICK) return;
+            EXTRA_STRIKES_THIS_TICK.set(used + 1);
 
-        double ratio = extraStrikeDamageRatio();
-        if (!(ratio > 0)) return;
+            int strikes = extraStrikeCount(stats);
+            if (strikes <= 0 || !(baseDamage > 0)) return;
 
-        double perStrike = (double) baseDamage * ratio;
-        if (!(perStrike > 0) || !Double.isFinite(perStrike)) return;
+            double ratio = extraStrikeDamageRatio();
+            if (!(ratio > 0)) return;
 
-        for (int i = 0; i < strikes; i++) {
-            if (target.isRemoved() || target.isDeadOrDying()) return;
-            double hp = target.getHealth();
-            if (hp <= 0) return;
-            target.setHealth((float) Math.max(0.0, hp - perStrike));
+            // 溢出按上限算：额外打击是「按次扣血」，把 Infinity 丢掉等于高伤时整段消失
+            double perStrike = (double) sanitizeAmount(baseDamage) * ratio;
+            if (!(perStrike > 0) || !Double.isFinite(perStrike)) return;
+
+            for (int i = 0; i < strikes; i++) {
+                if (target.isRemoved() || target.isDeadOrDying()) return;
+                double hp = target.getHealth();
+                if (hp <= 0) return;
+                target.setHealth((float) Math.max(0.0, hp - perStrike));
+            }
+        } finally {
+            EXTRA_STRIKE_ACTIVE.set(false);
         }
+    }
+
+    /** 每 tick 末重置额外打击预算（由 {@code StatEventHandler#onServerTickEnd} 调用）。 */
+    public static void clearExtraStrikeBudget() {
+        EXTRA_STRIKES_THIS_TICK.set(0);
     }
 
     /**
@@ -777,7 +945,11 @@ public class AttackHandler implements StatEffectHandler {
                 e -> e.isAlive() && e != origin && e != player && !e.isAlliedTo(player));
 
         float dmg = (float) (baseDamage * com.infinitestats.Config.SCOPE_ATTACK_DAMAGE_RATIO.get());
+        // 范围波及同样归「取消无敌帧」管：不清的话，周围刚被别的东西打过的目标会被无敌帧吞掉，
+        // 表现成「范围攻击只有主目标掉血」。
+        boolean ignoreIFrames = stats.isToggleActive("no_invincibility_frames");
         for (LivingEntity e : nearby) {
+            if (ignoreIFrames) e.invulnerableTime = 0;
             applyDirectDamage(player, e, dmg);
         }
     }

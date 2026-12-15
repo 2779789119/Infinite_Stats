@@ -2,6 +2,9 @@ package com.infinitestats.client;
 
 import com.infinitestats.furnace.PortableFurnaceMenu;
 import com.infinitestats.network.NetworkHandler;
+import com.infinitestats.network.c2s.FurnaceRSDepositPacket;
+import com.infinitestats.network.c2s.FurnaceRSRefillFuelPacket;
+import com.infinitestats.network.c2s.FurnaceRSRefillOrePacket;
 import com.infinitestats.stats.PlayerStats;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -62,11 +65,11 @@ public class PortableFurnaceScreen extends AbstractContainerScreen<PortableFurna
         speedUp = button(Component.literal("+"), 266, 108, 24,
                 () -> NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.FurnaceSpeedPacket(true, speedStep())), text("cost_tip", menu.getSpeedCost()));
         button(text("network_ore"), 184, 154, 106,
-                () -> NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.FurnaceRSRefillOrePacket()), text("rs_ore_tip"));
+                () -> NetworkHandler.CHANNEL.sendToServer(new FurnaceRSRefillOrePacket()), text("rs_ore_tip"));
         button(text("network_fuel"), 184, 175, 106,
-                () -> NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.FurnaceRSRefillFuelPacket()), text("rs_fuel_tip"));
+                () -> NetworkHandler.CHANNEL.sendToServer(new FurnaceRSRefillFuelPacket()), text("rs_fuel_tip"));
         button(text("network_deposit"), 184, 196, 106,
-                () -> NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.FurnaceRSDepositPacket()), text("rs_deposit_tip"));
+                () -> NetworkHandler.CHANNEL.sendToServer(new FurnaceRSDepositPacket()), text("rs_deposit_tip"));
 
         // 存储优先级：只影响随身熔炉自己的抽矿物 / 抽燃料 / 成品入库顺序
         // （放在「网络」标签右侧：标签横向只到 ~204，按钮从 240 起，纵向 136..154 与下方按钮不重叠）

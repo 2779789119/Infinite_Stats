@@ -39,7 +39,8 @@ import java.util.Map;
  * </ul>
  *
  * <h2>操作</h2>
- * 左键取 1、Shift+左键取 64、Ctrl+左键取该种全部；右侧详情卡上也有三个按钮，
+ * 左键取 1 到鼠标上（和原版从容器里拿东西一样）、Shift+左键取 64、Ctrl+左键取该种全部；
+ * 鼠标上拿着东西时对着网格点击 = 把这摞存进背包（只放下，不交换）。右侧详情卡上也有三个按钮，
  * 并支持 R / U 直接调 JEI 查配方。
  *
  * <h2>为什么主网格不是 ContainerScreen</h2>
@@ -127,27 +128,24 @@ public final class ItemBagScreen extends PanelScreen
     private static final int STATS_BTN_W = 42;
     private static final int STATS_BTN_H = 16;
 
-    // 网格右侧的随身工具条（一条一个已解锁工具）
+    /**
+     * 标题栏「补料」开关：原版工作台 3×3 / 背包 2×2 取出成品后是否从存储网络自动补料。
+     * 放在属性按钮与来源标签之间，随身工作台自己的补料开关在它自己的界面里。
+     */
+    private static final int REFILL_W = 58;
+    private static final int REFILL_H = 16;
+    private static final int REFILL_X = TAB_X - 4 - REFILL_W;
+    private static final int REFILL_Y = 4;
+
+    // 网格右侧的随身工具条：两列图标，已解锁 / 未解锁都显示
     private static final int RAIL_X = 208;
     private static final int RAIL_Y = 67;
     private static final int RAIL_W = 44;
-    private static final int RAIL_H = 16;
-    private static final int RAIL_GAP = 2;
-    private static final int RAIL_ROWS = 7;
-
-    /** 无尽背包界面右侧工具条里能出现的随身工具（背包自己排除）。 */
-    private static final java.util.List<String> BAG_TOOLS = java.util.List.of(
-            "portable_crafting",
-            "portable_furnace",
-            "portable_anvil",
-            "portable_smithing",
-            "portable_ender_chest",
-            "portable_enchanting",
-            "portable_stonecutter",
-            "portable_loom",
-            "portable_cartography",
-            "portable_grindstone",
-            "portable_brewing");
+    private static final int RAIL_COLS = 2;
+    private static final int RAIL_GAP = 1;
+    private static final int RAIL_CELL_W = (RAIL_W - RAIL_GAP) / RAIL_COLS;
+    private static final int RAIL_CELL_H = 20;
+    private static final int RAIL_ROWS = 6;
 
     private static final int TOOL_DEPOSIT = 1;
 
@@ -197,16 +195,12 @@ public final class ItemBagScreen extends PanelScreen
     private long lastQueryEditAt;
     /** 上一次发出「取出」请求的时间（连点节流）。 */
     private long lastWithdrawAt;
-    /** 右侧工具条的重算节流（属性可能在界面打开后才同步 / 加点 / 被功能开关改掉）。 */
-    private int toolRailTicks;
     private boolean draggingScroll;
 
     private int lastMouseX;
     private int lastMouseY;
 
     private List<ItemStack> filtered = List.of();
-    /** 已解锁的随身工具（打开界面时算一次，右侧工具条用）。 */
-    private java.util.List<String> bagTools = java.util.List.of();
     private long builtVersion = -1;
     private String builtQuery = "";
     private int builtSort = -1;
@@ -236,6 +230,22 @@ public final class ItemBagScreen extends PanelScreen
     private int pendingSlotIndex = -1;
     /** 按下那一刻是否按着 Shift：判定放在按下时，松手前放开 Shift 不该变成普通拾取。 */
     private boolean pendingSlotShift;
+    /**
+     * 物品栏按下时鼠标是否已经拿着东西。
+     * <p>
+     * 拿着东西时「单击」应该整组放下（原版 PICKUP），只有按住拖过其它格子才是均分（QUICK_CRAFT）。
+     * 以前按下就直接进 QUICK_CRAFT，单击一格只会分进去 1 个，看起来像「点了没反应」。
+     */
+    private boolean pendingSlotCarried;
+    /** 网格按下时鼠标是否已经拿着东西：这次点击是「把手上的存进背包」，不是取出。 */
+    private boolean pendingGridCarried;
+    /**
+     * 拿着东西按下的那一格，正好和光标上的是同一种物品。
+     * <p>
+     * 原版容器里拿着东西点同种物品的槽位是「继续拿」，把这摞补满；这里保留那个手感，
+     * 只有拿的是<b>别的东西</b>时才是「放下」（存进背包）。
+     */
+    private boolean pendingGridSameItem;
     private ItemStack pendingStack = ItemStack.EMPTY;
     private int pendingAmount = 1;
     private int pressX;
@@ -317,7 +327,6 @@ public final class ItemBagScreen extends PanelScreen
     protected void init() {
         super.init();
         scrollRow = 0;
-        bagTools = computeBagTools();
 
         search = new EditBox(font, SEARCH_X + 10, SEARCH_Y + 2, SEARCH_W - 24, 12,
                 Component.translatable("screen.infinitestats.bag.search"));
@@ -460,6 +469,17 @@ public final class ItemBagScreen extends PanelScreen
         return new int[]{STATS_BTN_X, STATS_BTN_Y, STATS_BTN_W, STATS_BTN_H};
     }
 
+    /** 标题栏「补料」开关（原版工作台 / 背包 2×2）。 */
+    private int[] refillButton() {
+        return new int[]{REFILL_X, REFILL_Y, REFILL_W, REFILL_H};
+    }
+
+    /** 原版合成界面的自动补料是否开启（客户端属性数据未到时按默认开启显示）。 */
+    private boolean gridRefillEnabled() {
+        PlayerStats stats = clientStats();
+        return stats == null || stats.isGridAutoRefillEnabled();
+    }
+
     /** 搜索框右侧的清空按钮（精致存储用右键清空，这里右键被面板拖动占用，改成显式 ×）。 */
     private int[] clearButton() {
         return new int[]{SEARCH_X + SEARCH_W - 13, SEARCH_Y + 4, 9, 9};
@@ -555,13 +575,6 @@ public final class ItemBagScreen extends PanelScreen
     @Override
     public void tick() {
         super.tick();
-        // 属性数据可能晚于界面到达，玩家也可能在别的界面加点 / 改功能开关：
-        // 每秒重算一次右侧工具条，别让它停在打开界面那一刻的旧结果。
-        if (++toolRailTicks >= 20) {
-            toolRailTicks = 0;
-            java.util.List<String> next = computeBagTools();
-            if (!next.equals(bagTools)) bagTools = next;
-        }
         if (search == null) return;
         String query = search.getValue().trim();
         long now = System.currentTimeMillis();
@@ -585,6 +598,36 @@ public final class ItemBagScreen extends PanelScreen
 
     @Override
     protected boolean onPanelClick(int mouseX, int mouseY, int button) {
+        // 原版手感：拿着东西点面板外的空白 = 把手里这摞丢出去
+        if (!inside(0, 0, W, H, mouseX, mouseY)) {
+            if (menu != null && !menu.getCarried().isEmpty()) {
+                sendSlotClick(-999, 0,
+                        net.minecraft.world.inventory.ClickType.PICKUP);
+                return true;
+            }
+            return false;
+        }
+        // 新的一次按下：上一次手势的残留一律清掉（松手可能丢在界面外）
+        resetSwipe();
+        // 右侧随身工具条：未解锁的也显示，左键解锁 / 打开，右键关闭并退还点数
+        for (int i = 0; i < BagTools.IDS.size(); i++) {
+            int[] r = toolCellRect(i);
+            if (!inside(r[0], r[1], r[2], r[3], mouseX, mouseY)) continue;
+            String id = BagTools.IDS.get(i);
+            PlayerStats stats = clientStats();
+            if (button == 1) {
+                BagTools.refund(stats, id);
+            } else if (button == 0) {
+                if (BagTools.unlocked(stats, id)) {
+                    // 不再离开背包：由服务端开菜单，客户端换成「背包 + 工具」的合并界面
+                    BagTools.open(id);
+                } else {
+                    BagTools.requestUnlock(stats, id);
+                }
+            }
+            playClick();
+            return true;
+        }
         // 右键只用于物品栏分堆 / 放下一个，其它控件仍然只认左键
         if (button == 1) {
             int invSlot = invSlotAt(mouseX, mouseY);
@@ -595,8 +638,6 @@ public final class ItemBagScreen extends PanelScreen
             return false;
         }
         if (button != 0) return false;
-        // 新的一次按下：上一次手势的残留一律清掉（松手可能丢在界面外）
-        resetSwipe();
 
         // 搜索框右侧清空按钮：清空后保持焦点，方便继续输入
         if (search != null && !search.getValue().isEmpty()) {
@@ -631,6 +672,15 @@ public final class ItemBagScreen extends PanelScreen
         if (inside(stats[0], stats[1], stats[2], stats[3], mouseX, mouseY)) {
             playClick();
             if (minecraft != null) minecraft.setScreen(new StatsScreen());
+            return true;
+        }
+
+        // 标题栏「补料」开关：管原版工作台 / 背包 2×2，不影响随身工作台
+        int[] refill = refillButton();
+        if (inside(refill[0], refill[1], refill[2], refill[3], mouseX, mouseY)) {
+            NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.ItemBagActionPacket(
+                    NetworkHandler.ItemBagActionPacket.TOGGLE_GRID_REFILL, ItemStack.EMPTY, 0));
+            playClick();
             return true;
         }
 
@@ -688,29 +738,19 @@ public final class ItemBagScreen extends PanelScreen
         }
 
         // 右侧随身工具条
-        int shownTools = Math.min(bagTools.size(), RAIL_ROWS - 1);
-        for (int i = 0; i < shownTools; i++) {
-            int[] r = toolRowRect(i);
-            if (!inside(r[0], r[1], r[2], r[3], mouseX, mouseY)) continue;
-            openPortableTool(bagTools.get(i));
-            playClick();
-            return true;
-        }
-        if (bagTools.size() > shownTools) {
-            int[] r = toolRowRect(shownTools);
-            if (inside(r[0], r[1], r[2], r[3], mouseX, mouseY)) {
-                playClick();
-                if (minecraft != null) minecraft.setScreen(new PortableToolsScreen());
-                return true;
-            }
-        }
-
         // 网格格子：左键 1 / Shift 64 / Ctrl 全部。按下先挂起 —— 也可能是在滑动
         if (inside(GRID_X, GRID_Y, GRID_W, GRID_H, mouseX, mouseY)) {
             ItemStack hovered = stackAt(mouseX, mouseY);
-            if (hovered.isEmpty()) return true;
+            ItemStack carried = menu == null ? ItemStack.EMPTY : menu.getCarried();
+            // 空格子 + 空手：没东西可取，直接吃掉这一下
+            if (hovered.isEmpty() && carried.isEmpty()) return true;
             pendingGridPress = true;
-            pendingStack = hovered.copyWithCount(1);
+            // 手上拿着东西时，这一下是「处理鼠标上的那一摞」：同种物品就继续拿（原版补满），
+            // 别的物品或空格子就整摞存进无尽背包 —— 都不再像以前那样「存进去再取一件」变成对调
+            pendingGridCarried = !carried.isEmpty();
+            pendingGridSameItem = pendingGridCarried && !hovered.isEmpty()
+                    && ItemStack.isSameItemSameTags(carried, hovered);
+            pendingStack = hovered.isEmpty() ? ItemStack.EMPTY : hovered.copyWithCount(1);
             pendingAmount = Screen.hasControlDown() ? Integer.MAX_VALUE
                     : (Screen.hasShiftDown() ? 64 : 1);
             pressX = mouseX;
@@ -718,19 +758,15 @@ public final class ItemBagScreen extends PanelScreen
             return true;
         }
 
-        // 下方常驻物品栏：手上没东西时先挂起（可能是滑动存入）；
-        // 手上有东西就还是原版的拖动分配 / 分堆
+        // 下方常驻物品栏：一律先挂起，松手时再判断是「单击」还是「拖动分配」
         int invSlot = invSlotAt(mouseX, mouseY);
         if (invSlot >= 0) {
-            if (menu != null && menu.getCarried().isEmpty()) {
-                pendingSlotPress = true;
-                pendingSlotIndex = invSlot;
-                pendingSlotShift = Screen.hasShiftDown();
-                pressX = mouseX;
-                pressY = mouseY;
-                return true;
-            }
-            clickInventorySlot(invSlot, button);
+            pendingSlotPress = true;
+            pendingSlotIndex = invSlot;
+            pendingSlotShift = Screen.hasShiftDown();
+            pendingSlotCarried = menu != null && !menu.getCarried().isEmpty();
+            pressX = mouseX;
+            pressY = mouseY;
             return true;
         }
         return false;
@@ -740,6 +776,17 @@ public final class ItemBagScreen extends PanelScreen
     protected boolean allowPanelDrag() {
         // 右键要留给物品栏分堆，不能再拿去拖面板
         return false;
+    }
+
+    /**
+     * 把鼠标上拿着的那一摞存进无尽背包（对着背包网格点击时用）。
+     * <p>
+     * 原版容器里拿着东西点格子是「放下 / 对调」；这里没有能被放置的真实槽位，
+     * 所以语义就是「放下」—— 存进背包，不交换、也不会顺手再取一件。
+     */
+    private void sendDepositCarried() {
+        NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.ItemBagActionPacket(
+                NetworkHandler.ItemBagActionPacket.DEPOSIT_CARRIED, ItemStack.EMPTY, 0));
     }
 
     /**
@@ -764,6 +811,25 @@ public final class ItemBagScreen extends PanelScreen
         if (network) requestNetworkNow();
     }
 
+    /**
+     * 光标上已经拿着同种物品，对着网格再点一下：像原版容器那样继续拿 ——
+     * 只取「光标还装得下」的数量并挂在光标上，不往物品栏里塞。
+     */
+    private void sendWithdrawToCursor(ItemStack stack) {
+        long now = System.currentTimeMillis();
+        if (now - lastWithdrawAt < 60) return;
+        lastWithdrawAt = now;
+        playClick();
+
+        boolean network = source == ItemBagProvider.SOURCE_NETWORK;
+        int action = network
+                ? NetworkHandler.ItemBagActionPacket.WITHDRAW_CURSOR_NETWORK
+                : NetworkHandler.ItemBagActionPacket.WITHDRAW_CURSOR;
+        NetworkHandler.CHANNEL.sendToServer(
+                new NetworkHandler.ItemBagActionPacket(action, stack, 1));
+        if (network) requestNetworkNow();
+    }
+
     @Override
     protected boolean onPanelDrag(int mouseX, int mouseY, int button, int dragX, int dragY) {
         // 手上有东西时按住拖过物品栏：原版的「拖动分配」，经过一格发一次 QUICK_CRAFT
@@ -781,6 +847,12 @@ public final class ItemBagScreen extends PanelScreen
         if (pendingGridPress) {
             if (!movedEnough(mouseX, mouseY)) return true;
             pendingGridPress = false;
+            if (pendingGridCarried) {
+                // 手上拿着东西：一次存整摞，没有「滑过多少存多少」这种说法，拖动不处理
+                pendingGridCarried = false;
+                pendingGridSameItem = false;
+                return true;
+            }
             swipeWithdraw = true;
         }
         if (swipeWithdraw) {
@@ -789,10 +861,19 @@ public final class ItemBagScreen extends PanelScreen
             return true;
         }
 
-        // 物品栏：同理，滑动存入
+        // 物品栏：拿着东西按住拖动 = 原版的拖动分配；空手拖动 = 滑动存入
         if (pendingSlotPress) {
             if (!movedEnough(mouseX, mouseY)) return true;
             pendingSlotPress = false;
+            if (pendingSlotCarried) {
+                draggingSlots = true;
+                dragType = 0;
+                dragSlots.clear();
+                sendSlotClick(-999, quickMask(0, dragType),
+                        net.minecraft.world.inventory.ClickType.QUICK_CRAFT);
+                addDragSlot(pendingSlotIndex);
+                return true;
+            }
             swipeDeposit = true;
         }
         if (swipeDeposit) {
@@ -825,8 +906,26 @@ public final class ItemBagScreen extends PanelScreen
         // 没越过阈值：当成普通单击，补发按下的那一下
         if (pendingGridPress) {
             pendingGridPress = false;
-            sendWithdraw(pendingStack, pendingAmount);
+            ItemStack clicked = pendingStack;
+            int amount = pendingAmount;
             pendingStack = ItemStack.EMPTY;
+            if (pendingGridCarried) {
+                // 手上拿着东西：同种物品 → 继续拿（补满光标）；别的物品 → 只存进背包，不交换
+                boolean same = pendingGridSameItem;
+                pendingGridCarried = false;
+                pendingGridSameItem = false;
+                if (same) {
+                    if (Screen.hasShiftDown() || Screen.hasControlDown()) {
+                        sendWithdraw(clicked, amount);
+                    } else {
+                        sendWithdrawToCursor(clicked);
+                    }
+                } else {
+                    sendDepositCarried();
+                }
+                return true;
+            }
+            sendWithdraw(clicked, amount);
             return true;
         }
         if (pendingSlotPress) {
@@ -835,9 +934,14 @@ public final class ItemBagScreen extends PanelScreen
                 // 按下时按着 Shift：整组收进无尽背包（沿用原版快速移动）
                 sendSlotClick(pendingSlotIndex, 0,
                         net.minecraft.world.inventory.ClickType.QUICK_MOVE);
+            } else if (pendingSlotCarried) {
+                // 拿着东西单击：整组放下 / 与格子里的物品对调（原版 PICKUP）
+                sendSlotClick(pendingSlotIndex, 0,
+                        net.minecraft.world.inventory.ClickType.PICKUP);
             } else {
                 clickInventorySlot(pendingSlotIndex, 0);
             }
+            pendingSlotCarried = false;
             pendingSlotIndex = -1;
             pendingSlotShift = false;
             return true;
@@ -927,6 +1031,9 @@ public final class ItemBagScreen extends PanelScreen
         pendingSlotPress = false;
         pendingSlotIndex = -1;
         pendingSlotShift = false;
+        pendingSlotCarried = false;
+        pendingGridCarried = false;
+        pendingGridSameItem = false;
         pendingStack = ItemStack.EMPTY;
         pendingAmount = 1;
         swipeWithdraw = false;
@@ -1111,6 +1218,10 @@ public final class ItemBagScreen extends PanelScreen
         boolean statsHover = inside(statsButton(), mouseX, mouseY);
         drawPill(g, statsButton(), Component.translatable("screen.infinitestats.bag.button.stats"),
                 false, statsHover);
+        boolean refillHover = inside(refillButton(), mouseX, mouseY);
+        drawPill(g, refillButton(), Component.translatable(gridRefillEnabled()
+                ? "screen.infinitestats.bag.refill_on"
+                : "screen.infinitestats.bag.refill_off"), false, refillHover);
         boolean depositHover = inside(depositButton(), mouseX, mouseY);
         drawToolButton(g, depositButton(), TOOL_DEPOSIT, depositHover);
         boolean mainSortHover = inside(sortButton(), mouseX, mouseY);
@@ -1122,6 +1233,12 @@ public final class ItemBagScreen extends PanelScreen
         } else if (statsHover) {
             queueTooltip(g, mouseX, mouseY,
                     List.of(Component.translatable("screen.infinitestats.bag.tip.stats").getString()),
+                    EditorUi.INFO);
+        } else if (refillHover) {
+            queueTooltip(g, mouseX, mouseY,
+                    List.of(Component.translatable(gridRefillEnabled()
+                            ? "screen.infinitestats.bag.tip.refill_on"
+                            : "screen.infinitestats.bag.tip.refill_off").getString()),
                     EditorUi.INFO);
         } else if (depositHover) {
             queueTooltip(g, mouseX, mouseY,
@@ -1170,9 +1287,18 @@ public final class ItemBagScreen extends PanelScreen
 
         lines.add(Component.translatable("screen.infinitestats.bag.entry_count",
                 formatCount(stack.getCount())).withStyle(net.minecraft.ChatFormatting.GRAY));
+        // 悬停提示：手上空着 = 取；拿着同种物品 = 继续拿（补满这一摞）；拿着别的东西 = 放下
+        ItemStack carried = menu == null ? ItemStack.EMPTY : menu.getCarried();
+        boolean holding = !carried.isEmpty();
+        boolean sameOnCursor = holding && ItemStack.isSameItemSameTags(carried, stack);
         lines.add(Component.translatable(fromInventory
                 ? "screen.infinitestats.bag.tip_store"
-                : "screen.infinitestats.bag.tip_click").withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
+                : (sameOnCursor
+                        ? "screen.infinitestats.bag.tip_click_continue"
+                        : (holding
+                                ? "screen.infinitestats.bag.tip_click_holding"
+                                : "screen.infinitestats.bag.tip_click")))
+                .withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
         if (JeiBridge.available() || EmiBridge.available()) {
             lines.add(Component.translatable("screen.infinitestats.bag.jei_hint")
                     .withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
@@ -1364,23 +1490,18 @@ public final class ItemBagScreen extends PanelScreen
     }
 
     /** 已解锁的随身工具（打开界面时算一次；背包界面本身不会改属性）。 */
-    private java.util.List<String> computeBagTools() {
-        java.util.List<String> out = new java.util.ArrayList<>();
-        PlayerStats stats = clientStats();
-        if (stats == null) return out;
-        for (String id : BAG_TOOLS) {
-            if (stats.getEffectiveStatLevel(id) > 0) out.add(id);
-        }
-        return out;
-    }
-
     private PlayerStats clientStats() {
         if (minecraft == null || minecraft.player == null) return null;
         return minecraft.player.getCapability(PlayerStatsProvider.PLAYER_STATS).orElse(null);
     }
 
-    private int[] toolRowRect(int index) {
-        return new int[]{RAIL_X, RAIL_Y + index * (RAIL_H + RAIL_GAP), RAIL_W, RAIL_H};
+    /** 工具条格子的矩形（两列，自上而下逐行填充；坐标 = 面板局部坐标）。 */
+    private int[] toolCellRect(int index) {
+        int col = index % RAIL_COLS;
+        int row = index / RAIL_COLS;
+        return new int[]{RAIL_X + col * (RAIL_CELL_W + RAIL_GAP),
+                RAIL_Y + row * (RAIL_CELL_H + RAIL_GAP),
+                RAIL_CELL_W, RAIL_CELL_H};
     }
 
     /** 数量角标：右下角，78% 缩放右对齐，z 抬到图标之上。 */
@@ -1509,78 +1630,53 @@ public final class ItemBagScreen extends PanelScreen
         sendSlotClick(-999, quickMask(2, dragType), net.minecraft.world.inventory.ClickType.QUICK_CRAFT);
     }
 
-    /** 网格右侧的随身工具条：一条一个已解锁工具，最多 6 个 + 「更多」。 */
+    /** 网格右侧的随身工具条：两列图标，未解锁的也显示（带小锁），左键解锁 / 打开，右键退还。 */
     private void drawToolRail(GuiGraphics g, int mouseX, int mouseY) {
-        if (bagTools.isEmpty()) {
-            // 一个都没解锁：画一块淡框 + 两行短词，避免这块区域空着像是界面坏了
-            int x = RAIL_X;
-            int y = RAIL_Y;
-            int w = RAIL_W;
-            int h = RAIL_H * 2 + RAIL_GAP;
-            roundedRect(g, x, y, w, h, 3, 0x30202038);
-            roundedBorder(g, x, y, w, h, 3, 0x30FFFFFF);
-            g.drawCenteredString(font,
-                    Component.translatable("screen.infinitestats.bag.tool.none_a"),
-                    x + w / 2, y + 5, 0x808899AA);
-            g.drawCenteredString(font,
-                    Component.translatable("screen.infinitestats.bag.tool.none_b"),
-                    x + w / 2, y + 5 + font.lineHeight, 0x808899AA);
-            if (inside(x, y, w, h, mouseX, mouseY)) {
-                queueTooltip(g, mouseX, mouseY,
-                        List.of(Component.translatable(
-                                "screen.infinitestats.bag.tool.none_tip").getString()),
-                        EditorUi.INFO);
+        PlayerStats stats = clientStats();
+        for (int i = 0; i < BagTools.IDS.size(); i++) {
+            String id = BagTools.IDS.get(i);
+            int[] r = toolCellRect(i);
+            boolean hover = inside(r, mouseX, mouseY);
+            boolean unlocked = BagTools.unlocked(stats, id);
+
+            roundedRect(g, r[0], r[1], r[2], r[3], 3, hover ? BTN_BG_HOVER : BTN_BG);
+            roundedBorder(g, r[0], r[1], r[2], r[3], 3, unlocked ? 0x604ADE80 : BORDER_LIGHT);
+
+            ItemStack icon = BagTools.icon(id);
+            if (!icon.isEmpty()) g.renderItem(icon, r[0] + 2, r[1] + 2);
+            if (unlocked) {
+                // 左侧绿条：表示这是可用的随身站点
+                g.fill(r[0] + 1, r[1] + 2, r[0] + 2, r[1] + r[3] - 2, ACCENT);
+            } else {
+                // 未解锁：压暗图标并盖一个小锁，一眼能看出「还不能用」
+                g.fill(r[0] + 1, r[1] + 1, r[0] + r[2] - 1, r[1] + r[3] - 1, 0xA0101018);
+                drawLockIcon(g, r[0] + r[2] - 8, r[1] + r[3] - 8);
             }
-            return;
-        }
-        int shown = Math.min(bagTools.size(), RAIL_ROWS - 1);
-        for (int i = 0; i < shown; i++) {
-            drawToolRow(g, i, bagTools.get(i), false, mouseX, mouseY);
-        }
-        if (bagTools.size() > shown) {
-            drawToolRow(g, shown, null, true, mouseX, mouseY);
+
+            if (!hover) continue;
+            List<String> lines = new java.util.ArrayList<>();
+            lines.add(Component.translatable("stat.infinitestats." + id).getString());
+            if (unlocked) {
+                lines.add("§7" + Component.translatable(
+                        "screen.infinitestats.bag.tool.left_open").getString());
+            } else {
+                lines.add("§e" + Component.translatable(
+                        "screen.infinitestats.bag.tool.left_unlock",
+                        BagTools.unlockCost(stats, id)).getString());
+            }
+            lines.add("§7" + Component.translatable(
+                    "screen.infinitestats.bag.tool.right_refund").getString());
+            queueTooltip(g, mouseX, mouseY, lines, EditorUi.INFO);
         }
     }
 
-    private void drawToolRow(GuiGraphics g, int index, String toolId, boolean more,
-                             int mouseX, int mouseY) {
-        int[] r = toolRowRect(index);
-        boolean hover = inside(r, mouseX, mouseY);
-        roundedRect(g, r[0], r[1], r[2], r[3], 3, hover ? BTN_BG_HOVER : BTN_BG);
-        roundedBorder(g, r[0], r[1], r[2], r[3], 3, hover ? 0x60FFFFFF : BORDER_LIGHT);
-        // 左侧绿条：表示这是可用的随身站点
-        g.fill(r[0] + 1, r[1] + 2, r[0] + 3, r[1] + r[3] - 2, ACCENT);
-
-        String label = more
-                ? Component.translatable("screen.infinitestats.bag.tool.more").getString()
-                : Component.translatable("screen.infinitestats.bag.tool." + toolId).getString();
-        label = font.plainSubstrByWidth(label, RAIL_W - 10);
-        g.drawCenteredString(font, label, r[0] + RAIL_W / 2 + 1,
-                r[1] + (RAIL_H - font.lineHeight) / 2 + 1,
-                hover ? TEXT : MUTED);
-
-        if (hover) {
-            String tip = more
-                    ? Component.translatable("gui.infinitestats.tools.title").getString()
-                    : Component.translatable("stat.infinitestats." + toolId).getString();
-            queueTooltip(g, mouseX, mouseY, List.of(tip), EditorUi.INFO);
-        }
-    }
-
-    /** 打开随身工具：前几个沿用各自的数据包，其余走统一的 PortableToolOpenPacket。 */
-    private void openPortableTool(String id) {
-        switch (id) {
-            case "portable_crafting" ->
-                    NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.CraftingOpenPacket());
-            case "portable_furnace" ->
-                    NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.FurnaceOpenPacket());
-            case "portable_anvil" ->
-                    NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.AnvilOpenPacket());
-            case "portable_ender_chest" ->
-                    NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.EnderChestOpenPacket());
-            default ->
-                    NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.PortableToolOpenPacket(id));
-        }
+    /** 小锁图标（7×6 像素，几何绘制，不依赖贴图）。 */
+    private void drawLockIcon(GuiGraphics g, int x, int y) {
+        int c = 0xFFE2E8F0;
+        g.fill(x + 1, y, x + 5, y + 1, c);
+        g.fill(x, y + 1, x + 1, y + 4, c);
+        g.fill(x + 5, y + 1, x + 6, y + 4, c);
+        g.fill(x, y + 3, x + 6, y + 6, c);
     }
 
     /** 搜索行的图标按钮：全部存入（向下箭头 + 底槽）。 */

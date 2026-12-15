@@ -131,6 +131,21 @@ public final class ClientEventHandler {
         });
     }
 
+    // ========== 界面 ==========
+
+    /**
+     * 从背包工具条点开随身工具时，把服务端开出来的原界面换成「背包 + 工具」的合并界面。
+     * <p>
+     * 只有刚点过工具（{@link BagStationScreen#setPendingTool(String)}）才会替换；
+     * 其它任何容器界面照常打开。
+     */
+    @SubscribeEvent
+    public static void onScreenOpening(net.minecraftforge.client.event.ScreenEvent.Opening event) {
+        net.minecraft.client.gui.screens.Screen replacement =
+                BagStationScreen.wrapOpening(event.getNewScreen());
+        if (replacement != null) event.setNewScreen(replacement);
+    }
+
     // ========== 按键处理 ==========
 
     @SubscribeEvent
@@ -266,6 +281,55 @@ public final class ClientEventHandler {
                                 Component.translatable("gui.infinitestats.bag.deposit_tip")))
                         .build();
         event.addListener(button);
+
+        // 「存」按钮下面的「自动存入」开关：只出现在纯存储容器上（箱子 / 木桶 / 潜影盒 /
+        // 漏斗 / 发射器）。工作台、熔炉这类容器里放的是还要用的材料，自动清空会把配方一起收走，
+        // 所以那里不挂这个开关，想收就手动点一次「存」。
+        if (!com.infinitestats.bag.ContainerAutoDeposit.isStorageContainer(screen.getMenu())) return;
+
+        int toggleY = y + 22;
+        // 容器贴着屏幕底边时放到「存」按钮上面，避免被裁掉
+        if (toggleY + 20 > screen.height) toggleY = y - 22;
+        toggleY = net.minecraft.util.Mth.clamp(toggleY, 0, screen.height - 20);
+
+        net.minecraft.client.gui.components.Button autoToggle =
+                net.minecraft.client.gui.components.Button.builder(
+                                autoDepositLabel(containerAutoDepositOn()),
+                                b -> {
+                                    NetworkHandler.CHANNEL.sendToServer(
+                                            new NetworkHandler.ItemBagActionPacket(
+                                                    NetworkHandler.ItemBagActionPacket.TOGGLE_CONTAINER_AUTO_DEPOSIT,
+                                                    net.minecraft.world.item.ItemStack.EMPTY, 0));
+                                    // 服务端快照回来前先在本地翻一下，按钮立刻有反馈
+                                    LocalPlayer player = Minecraft.getInstance().player;
+                                    if (player != null) {
+                                        player.getCapability(PlayerStatsProvider.PLAYER_STATS)
+                                                .ifPresent(stats -> stats.setContainerAutoDepositEnabled(
+                                                        !stats.isContainerAutoDepositEnabled()));
+                                    }
+                                    b.setMessage(autoDepositLabel(containerAutoDepositOn()));
+                                })
+                        .bounds(x, toggleY, 24, 20)
+                        .tooltip(net.minecraft.client.gui.components.Tooltip.create(
+                                Component.translatable("gui.infinitestats.bag.auto_deposit_tip")))
+                        .build();
+        event.addListener(autoToggle);
+    }
+
+    /** 容器界面「自动存入」开关是否开着（客户端属性数据未到时按关闭显示）。 */
+    private static boolean containerAutoDepositOn() {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null) return false;
+        return player.getCapability(PlayerStatsProvider.PLAYER_STATS)
+                .map(PlayerStats::isContainerAutoDepositEnabled)
+                .orElse(false);
+    }
+
+    /** 「自动存入」开关的文字：开着绿、关着灰。 */
+    private static Component autoDepositLabel(boolean on) {
+        return Component.translatable(on
+                ? "gui.infinitestats.bag.auto_deposit_on"
+                : "gui.infinitestats.bag.auto_deposit_off");
     }
 
     /**
@@ -891,6 +955,8 @@ public final class ClientEventHandler {
                 MenuScreens.register(ModMenuTypes.PORTABLE_ANVIL_MENU.get(), AnvilScreen::new);
                 // 随身进阶高级附魔台：自选附魔 / 修复 / 回收的自建界面（不再复用原版附魔界面）
                 MenuScreens.register(ModMenuTypes.PORTABLE_ENCHANTING_MENU.get(), PortableInfuserScreen::new);
+                // 随身装备回收台：把装备拆回材料的自建界面
+                MenuScreens.register(ModMenuTypes.PORTABLE_SALVAGE_MENU.get(), PortableSalvageScreen::new);
                 // 无尽背包：界面仍是自绘 Screen（实现 MenuAccess），菜单只为下方 36 格原版槽位
                 MenuScreens.register(ModMenuTypes.ITEM_BAG_MENU.get(), ItemBagScreen::new);
             });

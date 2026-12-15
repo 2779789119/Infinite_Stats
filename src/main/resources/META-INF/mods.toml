@@ -17,7 +17,7 @@ issueTrackerURL = "https://github.com/2779789119/Infinite_Stats/issues"
     points into any stat - there is no level cap, and points can always be
     refunded and re-spent.
 
-    - 114 built-in stats in 4 categories: Attack / Defense / Mobility / Utility
+    - 116 built-in stats in 4 categories: Attack / Defense / Mobility / Utility
     - Auto-discovery: attributes registered by other mods appear as an
       "External" category and can be leveled exactly like built-in ones
     - Ships with Chinese translations for 30+ mods external attributes,
@@ -30,7 +30,8 @@ issueTrackerURL = "https://github.com/2779789119/Infinite_Stats/issues"
       Keep Inventory, No Fall Damage and many more
     - Panels: Stats (P), HUD (H), Item Editor (O), Achievements (U) and Waypoints (Y)
     - Portable stations: crafting table, furnace, anvil, enchanting table,
-      stonecutter, loom, cartography table, grindstone, ender chest
+      stonecutter, loom, cartography table, grindstone, ender chest and an
+      equipment salvager (break gear back into materials)
       (can pull materials from Refined Storage / AE2 / other storage networks)
     - Per-player feature switches (pack authors can gate content and unlock it
       later with /infstats feature)

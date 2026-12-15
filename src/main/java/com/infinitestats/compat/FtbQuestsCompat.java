@@ -58,6 +58,15 @@ public final class FtbQuestsCompat {
     private static Method detectMethod;
     private static boolean resolved;
 
+    /**
+     * FTB 是否有「物品清单出口」（{@code getStacksForPlayerOfType} / {@code getAllNonEmptyStacksForPlayer}）。
+     * <p>
+     * 这两个方法是 <b>2001.4.14</b> 才加的：早期版本的任务直接遍历 {@code player.getInventory().items}，
+     * 没有可追加的返回值，{@code FtbQuestsInventoryMixin} 的注入会静默失效。
+     * 探测结果给 {@link FtbTaskCompat} 用 —— 早期版本改走「提交结束后自己补算进度」那条路。
+     */
+    private static Boolean inventorySummaryApi;
+
     private FtbQuestsCompat() {
     }
 
@@ -161,5 +170,29 @@ public final class FtbQuestsCompat {
             detectMethod = null;
         }
         return detectMethod;
+    }
+
+    /**
+     * FTB 是否有「物品清单出口」——即 {@code ItemTask} 能否通过监听器拿到玩家的物品清单。
+     * <p>
+     * 有（2001.4.14+）：检测类任务由 {@code FtbQuestsInventoryMixin} 追加背包条目；
+     * 没有（2001.4.13-）：由 {@code FtbTaskCompat} 在提交结束后补算进度。
+     * 判定只做一次，异常/类缺失一律按「没有」处理（后面的补算路径对两种版本都安全）。
+     */
+    public static boolean hasInventorySummaryApi() {
+        Boolean cached = inventorySummaryApi;
+        if (cached != null) return cached;
+
+        boolean found;
+        try {
+            Class<?> cls = Class.forName(LISTENER_CLASS);
+            cls.getMethod("getStacksForPlayerOfType", Item.class);
+            cls.getMethod("getAllNonEmptyStacksForPlayer");
+            found = true;
+        } catch (Throwable t) {
+            found = false;
+        }
+        inventorySummaryApi = found;
+        return found;
     }
 }

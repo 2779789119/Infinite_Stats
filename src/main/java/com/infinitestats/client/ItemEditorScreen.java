@@ -39,6 +39,7 @@ import java.util.*;
  *   <li><b>独立搜索</b>：每栏自带过滤框（模糊匹配显示名与 ID）；</li>
  *   <li><b>拖拽排序</b>：按住条目上下拖动即可调整顺序；</li>
  *   <li><b>批量操作</b>：每栏底部提供 添加 / 复制 / 粘贴 / 清空；</li>
+ *   <li><b>单条复制</b>：每条右侧另有复制按钮，只把这一个条目放进剪贴板；按住 Ctrl 可累加多条，再粘贴到另一件物品；</li>
  *   <li><b>滚动条指示</b>：内容超出可见范围时显示滑块与比例。</li>
  * </ul>
  * 提交时只发送实际编辑过的列表，保留内置属性、原始 UUID 与扩展 NBT。
@@ -142,6 +143,7 @@ public class ItemEditorScreen extends PanelScreen {
 
     /** 每帧重建的命中区：{x, y, col, viewIdx} */
     private final List<int[]> delRects = new ArrayList<>();
+    private final List<int[]> copyRects = new ArrayList<>();
     private final List<int[]> rowRects = new ArrayList<>();
     private ResourceLocation hoveredEnchant;
     private AttrEntry hoveredAttr;
@@ -200,6 +202,20 @@ public class ItemEditorScreen extends PanelScreen {
             String slot = c.contains("Slot") ? c.getString("Slot") : "any";
             attrs.add(new AttrEntry(c.getString("AttributeName"),
                     c.getInt("Operation"), c.getDouble("Amount"), slot, c.copy(), true));
+        }
+
+        // 饰品天生自带的属性（铁魔法魔导书的法术强度 / 最大法力就属于这类）：
+        // 由物品类的 ICurioItem#getAttributeModifiers 返回，NBT 里同样没有，未编辑不回写
+        ListTag declaredCurio;
+        try {
+            declaredCurio = ItemEditUtil.readDeclaredCurioAttributes(stack, curioSlotTypes(), att, curio);
+        } catch (RuntimeException ex) {
+            declaredCurio = new ListTag();
+        }
+        for (int i = 0; i < declaredCurio.size(); i++) {
+            CompoundTag c = declaredCurio.getCompound(i);
+            attrs.add(new AttrEntry(c.getString("AttributeName"),
+                    c.getInt("Operation"), c.getDouble("Amount"), c.getString("Slot"), c.copy(), true));
         }
     }
 
@@ -402,6 +418,7 @@ public class ItemEditorScreen extends PanelScreen {
                 GUI_H - ITEM_BAR_Y - 8);
 
         delRects.clear();
+        copyRects.clear();
         rowRects.clear();
         hoveredEnchant = null;
         hoveredAttr = null;
@@ -499,7 +516,7 @@ public class ItemEditorScreen extends PanelScreen {
             if (isAttr) {
                 AttrEntry a = attrs.get(srcIdx);
                 if (hover) hoveredAttr = a;
-                g.drawString(font, EditorUi.ellipsize(font, attrDisplayName(a.id()), LIST_W - 26),
+                g.drawString(font, EditorUi.ellipsize(font, attrDisplayName(a.id()), LIST_W - 44),
                         colX + 5, ry + 3, EditorUi.PRIMARY);
                 String info = OP_LABELS[clampOp(a.op())] + " " + EditorUi.amount(a.amount())
                         + " · " + slotLabel(a.slot());
@@ -507,7 +524,7 @@ public class ItemEditorScreen extends PanelScreen {
                     info += " · " + Component.translatable(
                             "screen.infinitestats.item_editor.attr_external").getString();
                 }
-                g.drawString(font, EditorUi.ellipsize(font, info, LIST_W - 26),
+                g.drawString(font, EditorUi.ellipsize(font, info, LIST_W - 44),
                         colX + 5, ry + 12, EditorUi.SECONDARY);
             } else {
                 EnchantEntry e = enchants.get(srcIdx);
@@ -515,8 +532,9 @@ public class ItemEditorScreen extends PanelScreen {
                 if (hover && rl != null) hoveredEnchant = rl;
 
                 int delX = colX + LIST_W - EditorUi.DEL_SIZE - 1;
+                int copyX = delX - 2 - EditorUi.DEL_SIZE;
                 String lvl = "Lv." + e.level();
-                int lvX = delX - 4 - font.width(lvl);
+                int lvX = copyX - 4 - font.width(lvl);
                 g.drawString(font, EditorUi.ellipsize(font, enchantDisplayName(e.id()), lvX - colX - 10),
                         colX + 5, ry + 6, EditorUi.PRIMARY);
                 g.drawString(font, lvl, lvX, ry + 6, EditorUi.GOLD);
@@ -525,8 +543,10 @@ public class ItemEditorScreen extends PanelScreen {
             }
 
             rowRects.add(new int[]{colX, ry, LIST_W, EditorUi.ROW_H - 2, col, viewIdx});
-            delRects.add(drawDel(g, mx, my, col, viewIdx,
-                    colX + LIST_W - EditorUi.DEL_SIZE - 1, ry + 2));
+            int delX = colX + LIST_W - EditorUi.DEL_SIZE - 1;
+            int copyX = delX - 2 - EditorUi.DEL_SIZE;
+            copyRects.add(drawCopy(g, mx, my, col, viewIdx, copyX, ry + 2));
+            delRects.add(drawDel(g, mx, my, col, viewIdx, delX, ry + 2));
         }
 
         if (view.isEmpty()) {
@@ -548,6 +568,28 @@ public class ItemEditorScreen extends PanelScreen {
         g.fill(dx, dy, dx + EditorUi.DEL_SIZE, dy + EditorUi.DEL_SIZE,
                 hover ? EditorUi.BG_DEL_HOVER : EditorUi.BG_DEL);
         g.drawCenteredString(font, "×", dx + EditorUi.DEL_SIZE / 2, dy + 4, EditorUi.DANGER);
+        return new int[]{dx, dy, col, viewIdx};
+    }
+
+    /**
+     * 单条复制按钮：只把这一个条目放进剪贴板（粘贴仍用工具栏的「粘贴」）。
+     * 图标是两张叠起来的小纸条，纯像素绘制，不依赖语言字体。
+     */
+    private int[] drawCopy(GuiGraphics g, int mx, int my, int col, int viewIdx, int dx, int dy) {
+        boolean hover = mx >= dx && mx < dx + EditorUi.DEL_SIZE
+                && my >= dy && my < dy + EditorUi.DEL_SIZE;
+        g.fill(dx, dy, dx + EditorUi.DEL_SIZE, dy + EditorUi.DEL_SIZE,
+                hover ? 0x80304A6A : 0x502A3550);
+        int c = hover ? EditorUi.ACCENT : EditorUi.INFO;
+        int bx = dx + 3, by = dy + 3;
+        // 后面一张纸（只有右上两条边，避免和前面那张糊成一团）
+        g.fill(bx + 4, by, bx + 10, by + 1, c);
+        g.fill(bx + 9, by + 1, bx + 10, by + 7, c);
+        // 前面一张纸
+        g.fill(bx, by + 3, bx + 6, by + 4, c);
+        g.fill(bx, by + 4, bx + 1, by + 9, c);
+        g.fill(bx, by + 8, bx + 6, by + 9, c);
+        g.fill(bx + 5, by + 4, bx + 6, by + 8, c);
         return new int[]{dx, dy, col, viewIdx};
     }
 
@@ -580,6 +622,7 @@ public class ItemEditorScreen extends PanelScreen {
                         maxScrollOf(sbCol), VISIBLE_ROWS));
                 return true;
             }
+            if (handleCopyClick(mx, my)) return true;
             if (handleDelClick(mx, my)) return true;
 
             int col = colAt(mx);
@@ -705,6 +748,66 @@ public class ItemEditorScreen extends PanelScreen {
         int srcIdx = view.get(viewIdx);
         if (col == 0) editEnchant(srcIdx);
         else editAttr(srcIdx);
+    }
+
+    /**
+     * 单条复制：只把这一个条目放进对应的剪贴板；按住 Ctrl 时不清空、继续往里加，
+     * 可以挨个挑几条再一次性粘贴到目标物品。粘贴沿用工具栏的「粘贴」。
+     */
+    private boolean handleCopyClick(int mx, int my) {
+        for (int[] r : copyRects) {
+            if (mx >= r[0] && mx < r[0] + EditorUi.DEL_SIZE
+                    && my >= r[1] && my < r[1] + EditorUi.DEL_SIZE) {
+                int col = r[2], viewIdx = r[3];
+                List<Integer> view = viewOf(col);
+                if (viewIdx < 0 || viewIdx >= view.size()) return true;
+                int srcIdx = view.get(viewIdx);
+                boolean append = Screen.hasControlDown();
+                int count;
+                if (col == 0) {
+                    EnchantEntry e = enchants.get(srcIdx);
+                    if (!append) enchantClipboard.clear();
+                    putEnchant(e);
+                    count = enchantClipboard.size();
+                } else {
+                    AttrEntry a = attrs.get(srcIdx);
+                    if (!append) attrClipboard.clear();
+                    putAttr(a);
+                    count = attrClipboard.size();
+                }
+                playClick();
+                setStatus(count <= 1
+                        ? Component.translatable(
+                                "screen.infinitestats.item_editor.copied_one").getString()
+                        : Component.translatable(
+                                "screen.infinitestats.item_editor.copied_multi", count).getString());
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 剪贴板里同 ID 的条目直接替换，避免 Ctrl 多选复制时同一个附魔攒出好几份。 */
+    private static void putEnchant(EnchantEntry e) {
+        for (int i = 0; i < enchantClipboard.size(); i++) {
+            if (enchantClipboard.get(i).id().equals(e.id())) {
+                enchantClipboard.set(i, e);
+                return;
+            }
+        }
+        enchantClipboard.add(e);
+    }
+
+    /** 属性按「ID + 操作 + 槽位」判重，与粘贴时的合并规则保持一致。 */
+    private static void putAttr(AttrEntry a) {
+        for (int i = 0; i < attrClipboard.size(); i++) {
+            AttrEntry cur = attrClipboard.get(i);
+            if (cur.id().equals(a.id()) && cur.op() == a.op() && cur.slot().equals(a.slot())) {
+                attrClipboard.set(i, a);
+                return;
+            }
+        }
+        attrClipboard.add(a);
     }
 
     private boolean handleDelClick(int mx, int my) {

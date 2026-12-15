@@ -6,6 +6,8 @@ import com.infinitestats.crafting.PortableCraftingMenu;
 import com.infinitestats.crafting.PortableGuis;
 import com.infinitestats.crafting.PortableInfuser;
 import com.infinitestats.crafting.PortableInfuserMenu;
+import com.infinitestats.crafting.PortableSalvage;
+import com.infinitestats.crafting.PortableSalvageMenu;
 import com.infinitestats.crafting.PortableStationMenus;
 import com.infinitestats.furnace.FurnaceFuelBufferMenu;
 import com.infinitestats.furnace.FurnaceOrePriorityMenu;
@@ -14,6 +16,16 @@ import com.infinitestats.furnace.PlayerFurnaceData;
 import com.infinitestats.furnace.PortableFurnaceMenu;
 import com.infinitestats.Config;
 import com.infinitestats.stats.PlayerStats;
+import com.infinitestats.network.s2c.StatsDeltaPacket;
+import com.infinitestats.network.s2c.WaystoneListPacket;
+import com.infinitestats.network.c2s.CraftingAutoRefillPacket;
+import com.infinitestats.network.c2s.CraftingCopyModePacket;
+import com.infinitestats.network.c2s.CraftingOutputModePacket;
+import com.infinitestats.network.c2s.FurnaceRSDepositPacket;
+import com.infinitestats.network.c2s.FurnaceRSRefillFuelPacket;
+import com.infinitestats.network.c2s.FurnaceRSRefillOrePacket;
+import com.infinitestats.network.c2s.WaystoneListRequestPacket;
+import com.infinitestats.network.c2s.WaystoneTeleportPacket;
 import com.infinitestats.stats.PlayerStatsProvider;
 import com.infinitestats.stats.StatType;
 import com.infinitestats.handler.AttributeHandler;
@@ -96,7 +108,18 @@ public final class NetworkHandler {
     // 41：新增 UpdateAttackEffectsPacket（攻击附带效果名单 / 对象 / 时长 / 等级），
     //     SyncStatsPacket 同步这四项
     // 42：随身工作台新增复制模式：新增 CraftingCopyModePacket
-    private static final String PROTOCOL_VERSION = "42";
+    // 43：随身工作台新增自动补料开关：新增 CraftingAutoRefillPacket
+    // 44：无尽背包新增原版工作台补料开关：ItemBagActionPacket 新增 TOGGLE_GRID_REFILL，
+    //     SyncStatsPacket 增加两个补料开关
+    // 45：容器界面新增「自动存入」开关：ItemBagActionPacket 新增 TOGGLE_CONTAINER_AUTO_DEPOSIT，
+    //     SyncStatsPacket 增加容器自动存入开关
+    // 46：攻击附带效果拆成「作用自身 / 作用目标」两张独立名单：
+    //     UpdateAttackEffectsPacket 与 SyncStatsPacket 的名单字段改为一式两份
+    // 47：两张表的持续时长 / 等级也各自独立，上面两个包各加两个字段
+    // 48：属性数据改成字段级增量包（StatsDeltaPacket），全量只在登录 / 重生时发一次
+    // 49：新增随身装备回收台：SalvageActionPacket
+    // 50：回收台支持切换合成配方：SalvageActionPacket 增加所选配方 id
+    private static final String PROTOCOL_VERSION = "50";
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(InfiniteStats.MODID, "main"),
             () -> PROTOCOL_VERSION,
@@ -154,6 +177,12 @@ public final class NetworkHandler {
                 SyncStatsPacket::decode,
                 SyncStatsPacket::handle);
 
+        // 属性增量（服务器 → 客户端）：只带变化的字段，全量由上面的包在登录 / 重生时下发一次
+        CHANNEL.registerMessage(packetId++, StatsDeltaPacket.class,
+                StatsDeltaPacket::encode,
+                StatsDeltaPacket::decode,
+                StatsDeltaPacket::handle);
+
         // 外部属性列表（服务器 → 客户端）：登录 / 热重扫后下发一次
         CHANNEL.registerMessage(packetId++, ExternalStatsSyncPacket.class,
                 ExternalStatsSyncPacket::encode,
@@ -202,6 +231,10 @@ public final class NetworkHandler {
                 CraftingCopyModePacket::encode,
                 CraftingCopyModePacket::decode,
                 CraftingCopyModePacket::handle);
+        CHANNEL.registerMessage(packetId++, CraftingAutoRefillPacket.class,
+                CraftingAutoRefillPacket::encode,
+                CraftingAutoRefillPacket::decode,
+                CraftingAutoRefillPacket::handle);
         CHANNEL.registerMessage(packetId++, FurnaceRSRefillOrePacket.class,
                 FurnaceRSRefillOrePacket::encode,
                 FurnaceRSRefillOrePacket::decode,
@@ -382,28 +415,28 @@ public final class NetworkHandler {
         // ========== 成就管理数据包 ==========
 
         // 请求成就列表（客户端 → 服务器）
-        CHANNEL.registerMessage(packetId++, RequestAdvancementsPacket.class,
-                RequestAdvancementsPacket::encode,
-                RequestAdvancementsPacket::decode,
-                RequestAdvancementsPacket::handle);
+        CHANNEL.registerMessage(packetId++, AchievementPackets.RequestAdvancementsPacket.class,
+                AchievementPackets.RequestAdvancementsPacket::encode,
+                AchievementPackets.RequestAdvancementsPacket::decode,
+                AchievementPackets.RequestAdvancementsPacket::handle);
 
         // 同步成就列表（服务器 → 客户端）
-        CHANNEL.registerMessage(packetId++, SyncAdvancementsPacket.class,
-                SyncAdvancementsPacket::encode,
-                SyncAdvancementsPacket::decode,
-                SyncAdvancementsPacket::handle);
+        CHANNEL.registerMessage(packetId++, AchievementPackets.SyncAdvancementsPacket.class,
+                AchievementPackets.SyncAdvancementsPacket::encode,
+                AchievementPackets.SyncAdvancementsPacket::decode,
+                AchievementPackets.SyncAdvancementsPacket::handle);
 
         // 切换成就状态（客户端 → 服务器）
-        CHANNEL.registerMessage(packetId++, ToggleAdvancementPacket.class,
-                ToggleAdvancementPacket::encode,
-                ToggleAdvancementPacket::decode,
-                ToggleAdvancementPacket::handle);
+        CHANNEL.registerMessage(packetId++, AchievementPackets.ToggleAdvancementPacket.class,
+                AchievementPackets.ToggleAdvancementPacket::encode,
+                AchievementPackets.ToggleAdvancementPacket::decode,
+                AchievementPackets.ToggleAdvancementPacket::handle);
 
         // 批量授予 / 撤销（客户端 → 服务器）
-        CHANNEL.registerMessage(packetId++, BatchAdvancementPacket.class,
-                BatchAdvancementPacket::encode,
-                BatchAdvancementPacket::decode,
-                BatchAdvancementPacket::handle);
+        CHANNEL.registerMessage(packetId++, AchievementPackets.BatchAdvancementPacket.class,
+                AchievementPackets.BatchAdvancementPacket::encode,
+                AchievementPackets.BatchAdvancementPacket::decode,
+                AchievementPackets.BatchAdvancementPacket::handle);
 
         // ========== 传送点管理数据包 ==========
 
@@ -446,6 +479,12 @@ public final class NetworkHandler {
                 InfuserActionPacket::encode,
                 InfuserActionPacket::decode,
                 InfuserActionPacket::handle);
+
+        // 随身装备回收台：分解槽里的装备，材料直接进背包（客户端 → 服务器）
+        CHANNEL.registerMessage(packetId++, SalvageActionPacket.class,
+                SalvageActionPacket::encode,
+                SalvageActionPacket::decode,
+                SalvageActionPacket::handle);
 
         // 天气切换：晴 → 雨 → 雷 → 晴（客户端 → 服务器）
         CHANNEL.registerMessage(packetId++, WeatherControlPacket.class,
@@ -859,42 +898,61 @@ public final class NetworkHandler {
     }
 
     /**
-     * 攻击附带效果更新数据包（效果名单 + 施加对象 + 持续时长 + 等级一起提交）。
+     * 攻击附带效果更新数据包（作用自身名单 / 作用目标名单，各自带持续时长与等级）。
      */
     public static final class UpdateAttackEffectsPacket {
-        private final Set<String> effectIds;
-        private final boolean applyToSelf;
-        private final int duration;
-        private final int amplifier;
+        private final Set<String> selfIds;
+        private final Set<String> targetIds;
+        private final int selfDuration;
+        private final int selfAmplifier;
+        private final int targetDuration;
+        private final int targetAmplifier;
 
-        public UpdateAttackEffectsPacket(Set<String> effectIds, boolean applyToSelf, int duration, int amplifier) {
-            this.effectIds = effectIds;
-            this.applyToSelf = applyToSelf;
-            this.duration = duration;
-            this.amplifier = amplifier;
+        public UpdateAttackEffectsPacket(Set<String> selfIds, Set<String> targetIds,
+                                         int selfDuration, int selfAmplifier,
+                                         int targetDuration, int targetAmplifier) {
+            this.selfIds = selfIds;
+            this.targetIds = targetIds;
+            this.selfDuration = selfDuration;
+            this.selfAmplifier = selfAmplifier;
+            this.targetDuration = targetDuration;
+            this.targetAmplifier = targetAmplifier;
         }
 
         public static void encode(UpdateAttackEffectsPacket msg, FriendlyByteBuf buf) {
-            Set<String> ids = msg.effectIds != null ? msg.effectIds : Set.of();
-            buf.writeVarInt(ids.size());
-            for (String id : ids) {
+            Set<String> self = msg.selfIds != null ? msg.selfIds : Set.of();
+            buf.writeVarInt(self.size());
+            for (String id : self) {
                 buf.writeUtf(id);
             }
-            buf.writeBoolean(msg.applyToSelf);
-            buf.writeVarInt(msg.duration);
-            buf.writeVarInt(msg.amplifier);
+            Set<String> target = msg.targetIds != null ? msg.targetIds : Set.of();
+            buf.writeVarInt(target.size());
+            for (String id : target) {
+                buf.writeUtf(id);
+            }
+            buf.writeVarInt(msg.selfDuration);
+            buf.writeVarInt(msg.selfAmplifier);
+            buf.writeVarInt(msg.targetDuration);
+            buf.writeVarInt(msg.targetAmplifier);
         }
 
         public static UpdateAttackEffectsPacket decode(FriendlyByteBuf buf) {
-            int count = buf.readVarInt();
-            Set<String> ids = new HashSet<>();
-            for (int i = 0; i < count; i++) {
-                ids.add(buf.readUtf());
+            int selfCount = buf.readVarInt();
+            Set<String> selfIds = new HashSet<>();
+            for (int i = 0; i < selfCount; i++) {
+                selfIds.add(buf.readUtf());
             }
-            boolean applyToSelf = buf.readBoolean();
-            int duration = buf.readVarInt();
-            int amplifier = buf.readVarInt();
-            return new UpdateAttackEffectsPacket(ids, applyToSelf, duration, amplifier);
+            int targetCount = buf.readVarInt();
+            Set<String> targetIds = new HashSet<>();
+            for (int i = 0; i < targetCount; i++) {
+                targetIds.add(buf.readUtf());
+            }
+            int selfDuration = buf.readVarInt();
+            int selfAmplifier = buf.readVarInt();
+            int targetDuration = buf.readVarInt();
+            int targetAmplifier = buf.readVarInt();
+            return new UpdateAttackEffectsPacket(selfIds, targetIds,
+                    selfDuration, selfAmplifier, targetDuration, targetAmplifier);
         }
 
         public static void handle(UpdateAttackEffectsPacket msg, Supplier<NetworkEvent.Context> ctx) {
@@ -905,10 +963,12 @@ public final class NetworkHandler {
                 player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
                     // 服务端只认合法效果 ID（PlayerStats 内部会过滤通配 / 非法 ID），
                     // 时长与等级也在 setter 里夹到合法区间，避免客户端塞进异常值。
-                    stats.setAttackEffects(new HashSet<>(msg.effectIds));
-                    stats.setAttackEffectsSelf(msg.applyToSelf);
-                    stats.setAttackEffectDuration(msg.duration);
-                    stats.setAttackEffectAmplifier(msg.amplifier);
+                    stats.setAttackEffectsSelf(new HashSet<>(msg.selfIds));
+                    stats.setAttackEffectsTarget(new HashSet<>(msg.targetIds));
+                    stats.setAttackEffectDuration(true, msg.selfDuration);
+                    stats.setAttackEffectAmplifier(true, msg.selfAmplifier);
+                    stats.setAttackEffectDuration(false, msg.targetDuration);
+                    stats.setAttackEffectAmplifier(false, msg.targetAmplifier);
                     // 同步回客户端
                     syncToClient(player);
                 });
@@ -938,7 +998,7 @@ public final class NetworkHandler {
         if (server == null || PENDING_STATS_SYNC.isEmpty()) return;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (PENDING_STATS_SYNC.remove(player.getUUID())) {
-                sendStatsSnapshot(player);
+                sendStatsDelta(player);
             }
         }
         if (!PENDING_STATS_SYNC.isEmpty()) {
@@ -947,11 +1007,29 @@ public final class NetworkHandler {
         }
     }
 
+    /**
+     * 只发「相对上次已同步内容」的变化字段；一个字段都没变就整包不发。
+     * <p>
+     * 这是高频路径的唯一出口：一次加点、一次开关切换只让一个条目变脏，
+     * 包体从原来的整份快照（114 项分配 + 传送点 + 三套名单）降到几十字节。
+     */
+    public static void sendStatsDelta(ServerPlayer player) {
+        player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
+            PlayerStats.StatsDelta delta = stats.createDelta();
+            if (delta.isEmpty()) return;
+            CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new StatsDeltaPacket(delta));
+            stats.markSynced();
+        });
+    }
+
     /** 只发属性快照（不含连锁 / 矿透两个配置包）。 */
     public static void sendStatsSnapshot(ServerPlayer player) {
-        player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats ->
-                CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                        new SyncStatsPacket(stats.createSnapshot())));
+        player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
+            CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                    new SyncStatsPacket(stats.createSnapshot()));
+            // 全量发完就把基线重置，之后的增量都以这一份为参照
+            stats.markSynced();
+        });
     }
 
     /**
@@ -963,6 +1041,8 @@ public final class NetworkHandler {
         player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
             CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), 
                     new SyncStatsPacket(stats.createSnapshot()));
+            // 全量下发后重置增量基线
+            stats.markSynced();
             // 连锁设置跟着属性数据一起下发，登录 / 重生 / 改设置后客户端手上都是新的
             CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
                     new VeinMinerConfigPacket(stats.getVeinMinerConfig()));
@@ -1743,7 +1823,11 @@ public final class NetworkHandler {
                     return;
                 }
                 // 强制跨维度传送：绕过外部「维度进入权限」（不触发可取消的 EntityTravelToDimensionEvent）
-                TeleportUtil.forceTeleportTo(player, target, player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot());
+                // 跨维度沿用原坐标容易落进岩浆湖 / 虚空 / 方块里，先换算成目标维度的安全落点
+                BlockPos landing = TeleportUtil.findSafeLanding(target,
+                        player.getX(), player.getY(), player.getZ());
+                TeleportUtil.forceTeleportTo(player, target, landing.getX() + 0.5, landing.getY(), landing.getZ() + 0.5,
+                        player.getYRot(), player.getXRot());
                 player.sendSystemMessage(Component.literal("§a已跨维度传送到 §f" + rl));
             });
             ctx.get().setPacketHandled(true);
@@ -1827,303 +1911,87 @@ public final class NetworkHandler {
         }
     }
 
-    // ========== 成就管理数据包类 ==========
-    // 注意：AchievementInfo 已提升为顶层类（com.infinitestats.network.AchievementInfo），
-    // 以避免 Forge ModuleClassLoader 对嵌套类二进制名（NetworkHandler$AchievementInfo）解析失败。
+    // ========== 成就管理兼容包类 ==========
+    // 实现位于顶层 AchievementPackets；旧 NetworkHandler.* 名称保留以兼容现有调用方。
 
-    /**
-     * 请求成就列表数据包（客户端 → 服务器）
-     */
     public static final class RequestAdvancementsPacket {
         public RequestAdvancementsPacket() {}
-
-        public static void encode(RequestAdvancementsPacket msg, FriendlyByteBuf buf) {}
-
+        public static void encode(RequestAdvancementsPacket msg, FriendlyByteBuf buf) {
+            AchievementPackets.RequestAdvancementsPacket.encode(new AchievementPackets.RequestAdvancementsPacket(), buf);
+        }
         public static RequestAdvancementsPacket decode(FriendlyByteBuf buf) {
+            AchievementPackets.RequestAdvancementsPacket.decode(buf);
             return new RequestAdvancementsPacket();
         }
-
         public static void handle(RequestAdvancementsPacket msg, Supplier<NetworkEvent.Context> ctx) {
-            ctx.get().enqueueWork(() -> {
-                ServerPlayer player = ctx.get().getSender();
-                if (player == null) return;
-                syncAdvancementsToClient(player);
-            });
-            ctx.get().setPacketHandled(true);
+            AchievementPackets.RequestAdvancementsPacket.handle(new AchievementPackets.RequestAdvancementsPacket(), ctx);
         }
     }
 
-    /**
-     * 同步成就列表数据包（服务器 → 客户端）
-     */
     public static final class SyncAdvancementsPacket {
         private final List<AchievementInfo> achievements;
-        /** 当前玩家是否有权授予 / 撤销（受配置 achievementManagerRequireOp 影响）。 */
         private final boolean canEdit;
-        /** 被跳过的无 display 技术成就数量（原版 recipes/* 等）。 */
         private final int skipped;
-
         public SyncAdvancementsPacket(List<AchievementInfo> achievements, boolean canEdit, int skipped) {
-            this.achievements = achievements;
-            this.canEdit = canEdit;
-            this.skipped = skipped;
+            this.achievements = achievements; this.canEdit = canEdit; this.skipped = skipped;
         }
-
         public static void encode(SyncAdvancementsPacket msg, FriendlyByteBuf buf) {
-            buf.writeVarInt(msg.achievements.size());
-            for (AchievementInfo info : msg.achievements) {
-                AchievementInfo.encode(info, buf);
-            }
-            buf.writeBoolean(msg.canEdit);
-            buf.writeVarInt(msg.skipped);
+            AchievementPackets.SyncAdvancementsPacket.encode(
+                    new AchievementPackets.SyncAdvancementsPacket(msg.achievements, msg.canEdit, msg.skipped), buf);
         }
-
         public static SyncAdvancementsPacket decode(FriendlyByteBuf buf) {
-            int count = buf.readVarInt();
-            List<AchievementInfo> list = new ArrayList<>(count);
-            for (int i = 0; i < count; i++) {
-                list.add(AchievementInfo.decode(buf));
-            }
-            return new SyncAdvancementsPacket(list, buf.readBoolean(), buf.readVarInt());
+            AchievementPackets.SyncAdvancementsPacket decoded = AchievementPackets.SyncAdvancementsPacket.decode(buf);
+            return new SyncAdvancementsPacket(decoded.achievements, decoded.canEdit, decoded.skipped);
         }
-
         public static void handle(SyncAdvancementsPacket msg, Supplier<NetworkEvent.Context> ctx) {
-            ctx.get().enqueueWork(() -> {
-                // 存储到静态字段，由 AchievementManagerScreen 轮询读取
-                pendingAdvancements = msg.achievements;
-                pendingAdvancementsCanEdit = msg.canEdit;
-                pendingAdvancementsSkipped = msg.skipped;
-                advancementsVersion++;
-            });
-            ctx.get().setPacketHandled(true);
+            AchievementPackets.SyncAdvancementsPacket.handle(
+                    new AchievementPackets.SyncAdvancementsPacket(msg.achievements, msg.canEdit, msg.skipped), ctx);
         }
     }
 
-    /**
-     * 切换成就状态数据包（客户端 → 服务器）
-     */
     public static final class ToggleAdvancementPacket {
         private final String advancementId;
-        private final boolean grant; // true=授予, false=撤销
-
+        private final boolean grant;
         public ToggleAdvancementPacket(String advancementId, boolean grant) {
-            this.advancementId = advancementId;
-            this.grant = grant;
+            this.advancementId = advancementId; this.grant = grant;
         }
-
         public static void encode(ToggleAdvancementPacket msg, FriendlyByteBuf buf) {
-            buf.writeUtf(msg.advancementId);
-            buf.writeBoolean(msg.grant);
+            AchievementPackets.ToggleAdvancementPacket.encode(
+                    new AchievementPackets.ToggleAdvancementPacket(msg.advancementId, msg.grant), buf);
         }
-
         public static ToggleAdvancementPacket decode(FriendlyByteBuf buf) {
-            return new ToggleAdvancementPacket(buf.readUtf(), buf.readBoolean());
+            AchievementPackets.ToggleAdvancementPacket decoded = AchievementPackets.ToggleAdvancementPacket.decode(buf);
+            return new ToggleAdvancementPacket(decoded.advancementId, decoded.grant);
         }
-
         public static void handle(ToggleAdvancementPacket msg, Supplier<NetworkEvent.Context> ctx) {
-            ctx.get().enqueueWork(() -> {
-                ServerPlayer player = ctx.get().getSender();
-                if (player == null) return;
-
-                MinecraftServer server = player.getServer();
-                if (server == null) return;
-
-                if (!canEditAdvancements(player)) {
-                    denyEdit(player);
-                    return;
-                }
-
-                ResourceLocation advId = ResourceLocation.tryParse(msg.advancementId);
-                if (advId == null) return;
-
-                Advancement advancement = server.getAdvancements().getAdvancement(advId);
-                if (advancement == null) return;
-
-                applyAdvancementState(player, advancement, msg.grant);
-
-                // 同步更新后的成就列表返回客户端
-                syncAdvancementsToClient(player);
-            });
-            ctx.get().setPacketHandled(true);
+            AchievementPackets.ToggleAdvancementPacket.handle(
+                    new AchievementPackets.ToggleAdvancementPacket(msg.advancementId, msg.grant), ctx);
         }
     }
 
-    /**
-     * 批量授予 / 撤销数据包（客户端 → 服务器）。
-     * <p>
-     * 一次操作可能涉及几十上百条成就，逐条发包既慢又会把服务端队列打满，
-     * 所以客户端把「选中集合」整体发上来，服务端一次性处理完只回一次列表。
-     */
     public static final class BatchAdvancementPacket {
-        /** 单次操作最多接受的成就数，防止客户端构造超大包把服务端卡死。 */
-        private static final int MAX_IDS = 4096;
-
         private final List<String> advancementIds;
         private final boolean grant;
-
         public BatchAdvancementPacket(List<String> advancementIds, boolean grant) {
-            this.advancementIds = advancementIds;
-            this.grant = grant;
+            this.advancementIds = advancementIds; this.grant = grant;
         }
-
         public static void encode(BatchAdvancementPacket msg, FriendlyByteBuf buf) {
-            int size = Math.min(msg.advancementIds.size(), MAX_IDS);
-            buf.writeVarInt(size);
-            for (int i = 0; i < size; i++) {
-                buf.writeUtf(msg.advancementIds.get(i));
-            }
-            buf.writeBoolean(msg.grant);
+            AchievementPackets.BatchAdvancementPacket.encode(
+                    new AchievementPackets.BatchAdvancementPacket(msg.advancementIds, msg.grant), buf);
         }
-
         public static BatchAdvancementPacket decode(FriendlyByteBuf buf) {
-            int size = Math.min(buf.readVarInt(), MAX_IDS);
-            List<String> ids = new ArrayList<>(size);
-            for (int i = 0; i < size; i++) {
-                ids.add(buf.readUtf());
-            }
-            return new BatchAdvancementPacket(ids, buf.readBoolean());
+            AchievementPackets.BatchAdvancementPacket decoded = AchievementPackets.BatchAdvancementPacket.decode(buf);
+            return new BatchAdvancementPacket(decoded.advancementIds, decoded.grant);
         }
-
         public static void handle(BatchAdvancementPacket msg, Supplier<NetworkEvent.Context> ctx) {
-            ctx.get().enqueueWork(() -> {
-                ServerPlayer player = ctx.get().getSender();
-                if (player == null) return;
-
-                MinecraftServer server = player.getServer();
-                if (server == null) return;
-
-                if (!canEditAdvancements(player)) {
-                    denyEdit(player);
-                    return;
-                }
-
-                for (String rawId : msg.advancementIds) {
-                    ResourceLocation advId = ResourceLocation.tryParse(rawId);
-                    if (advId == null) continue;
-                    Advancement advancement = server.getAdvancements().getAdvancement(advId);
-                    if (advancement == null) continue;
-                    applyAdvancementState(player, advancement, msg.grant);
-                }
-
-                syncAdvancementsToClient(player);
-            });
-            ctx.get().setPacketHandled(true);
+            AchievementPackets.BatchAdvancementPacket.handle(
+                    new AchievementPackets.BatchAdvancementPacket(msg.advancementIds, msg.grant), ctx);
         }
     }
 
-    /** 配置要求 OP 时，权限等级 2 以下不能改成就。 */
-    private static boolean canEditAdvancements(ServerPlayer player) {
-        return !Config.ACHIEVEMENT_MANAGER_REQUIRE_OP.get() || player.hasPermissions(2);
-    }
-
-    private static void denyEdit(ServerPlayer player) {
-        player.displayClientMessage(
-                Component.translatable("screen.infinitestats.achievements.no_permission"), true);
-    }
-
-    /**
-     * 授予 / 撤销单个成就。
-     * <p>
-     * 撤销会<b>递归撤销所有子成就</b>：原版成就树里子成就的完成状态依赖父成就链，
-     * 只撤销父成就的话子成就仍留着完成标记，界面与奖励会自相矛盾（父成就是「未完成」，
-     * 子成就却是「已完成」且再也拿不到一遍）。
-     */
-    private static void applyAdvancementState(ServerPlayer player, Advancement advancement, boolean grant) {
-        var playerAdvancements = player.getAdvancements();
-        if (grant) {
-            // 授予所有条件 → 完成成就
-            for (String criterion : advancement.getCriteria().keySet()) {
-                playerAdvancements.award(advancement, criterion);
-            }
-        } else {
-            revokeWithChildren(playerAdvancements, advancement);
-        }
-    }
-
-    private static void revokeWithChildren(
-            net.minecraft.server.PlayerAdvancements playerAdvancements, Advancement advancement) {
-        for (String criterion : advancement.getCriteria().keySet()) {
-            playerAdvancements.revoke(advancement, criterion);
-        }
-        for (Advancement child : advancement.getChildren()) {
-            revokeWithChildren(playerAdvancements, child);
-        }
-    }
-
-    // ========== 成就管理同步方法 ==========
-
-    /**
-     * 构建成就信息列表并同步到客户端。
-     * <p>
-     * 顺序由服务端统一排好再下发：<b>模组命名空间 → 父成就先于子成就 → 标题 → id</b>。
-     * 之前直接把 {@code getAllAdvancements()} 的集合遍历顺序丢给客户端，
-     * 每次打开界面的排列都可能不同，找一条成就只能靠搜索。
-     */
+    /** 保留原有同步入口，实际成就列表构建与发送由 AchievementPackets 处理。 */
     public static void syncAdvancementsToClient(ServerPlayer player) {
-        MinecraftServer server = player.getServer();
-        if (server == null) return;
-
-        List<Advancement> all = new ArrayList<>(server.getAdvancements().getAllAdvancements());
-        all.sort(Comparator
-                .comparing((Advancement a) -> a.getId().getNamespace())
-                .thenComparingInt(NetworkHandler::advancementDepth)
-                .thenComparing(NetworkHandler::advancementTitle, String.CASE_INSENSITIVE_ORDER)
-                .thenComparing(a -> a.getId().toString()));
-
-        var playerAdvancements = player.getAdvancements();
-        List<AchievementInfo> list = new ArrayList<>(all.size());
-        int skipped = 0;
-
-        for (Advancement adv : all) {
-            var display = adv.getDisplay();
-            if (display == null) {
-                // 没有 display 的是纯技术成就（原版 recipes/* 上千条），不进列表
-                skipped++;
-                continue;
-            }
-
-            String id = adv.getId().toString();
-            String name = display.getTitle().getString();
-            String desc = display.getDescription().getString();
-            String iconId = BuiltInRegistries.ITEM.getKey(display.getIcon().getItem()).toString();
-
-            var progress = playerAdvancements.getOrStartProgress(adv);
-            boolean completed = progress.isDone();
-            int criteriaTotal = adv.getCriteria().size();
-            int criteriaDone = 0;
-            for (String criterion : adv.getCriteria().keySet()) {
-                var criterionProgress = progress.getCriterion(criterion);
-                if (criterionProgress != null && criterionProgress.isDone()) criteriaDone++;
-            }
-            int percent = completed ? 100 : Math.round(progress.getPercent() * 100f);
-
-            list.add(new AchievementInfo(id, name, desc, iconId,
-                    completed, percent, criteriaDone, criteriaTotal,
-                    display.getFrame().ordinal(),
-                    id.contains(":") ? id.substring(0, id.indexOf(':')) : "minecraft",
-                    adv.getParent() != null ? adv.getParent().getId().toString() : "",
-                    display.isHidden()));
-        }
-
-        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                new SyncAdvancementsPacket(list, canEditAdvancements(player), skipped));
-    }
-
-    /** 成就树深度（根 = 0），用于「父成就排在子成就之前」。 */
-    private static int advancementDepth(Advancement advancement) {
-        int depth = 0;
-        Advancement parent = advancement.getParent();
-        // 数据包写坏时父子可能成环，加个上限防止死循环
-        while (parent != null && depth < 64) {
-            depth++;
-            parent = parent.getParent();
-        }
-        return depth;
-    }
-
-    private static String advancementTitle(Advancement advancement) {
-        var display = advancement.getDisplay();
-        return display == null ? "" : display.getTitle().getString();
+        AchievementPackets.syncAdvancementsToClient(player);
     }
 
     // ========== 随身工作台 / 熔炉 联动 Refined Storage ==========
@@ -2162,93 +2030,7 @@ public final class NetworkHandler {
         }
     }
 
-    /** 工作台：切换合成成品的去向（背包 / 存储空间）。 */
-    public static final class CraftingOutputModePacket {
-        public CraftingOutputModePacket() {
-        }
-
-        public static void encode(CraftingOutputModePacket msg, FriendlyByteBuf buf) {
-        }
-
-        public static CraftingOutputModePacket decode(FriendlyByteBuf buf) {
-            return new CraftingOutputModePacket();
-        }
-
-        public static void handle(CraftingOutputModePacket msg, Supplier<NetworkEvent.Context> ctx) {
-            ctx.get().enqueueWork(() -> {
-                ServerPlayer player = ctx.get().getSender();
-                if (player == null) return;
-                if (player.containerMenu instanceof PortableCraftingMenu m) m.toggleOutputToStorage();
-            });
-            ctx.get().setPacketHandled(true);
-        }
-    }
-
-    /** 工作台：切换复制模式（网格里的任意物品原样复制，且不消耗材料）。 */
-    public static final class CraftingCopyModePacket {
-        public CraftingCopyModePacket() {
-        }
-
-        public static void encode(CraftingCopyModePacket msg, FriendlyByteBuf buf) {
-        }
-
-        public static CraftingCopyModePacket decode(FriendlyByteBuf buf) {
-            return new CraftingCopyModePacket();
-        }
-
-        public static void handle(CraftingCopyModePacket msg, Supplier<NetworkEvent.Context> ctx) {
-            ctx.get().enqueueWork(() -> {
-                ServerPlayer player = ctx.get().getSender();
-                if (player == null) return;
-                if (player.containerMenu instanceof PortableCraftingMenu m) m.toggleCopyMode();
-            });
-            ctx.get().setPacketHandled(true);
-        }
-    }
-
-    /** 熔炉：从 RS 网络提取可熔炼矿物补入输入槽。 */
-    public static final class FurnaceRSRefillOrePacket {
-        public FurnaceRSRefillOrePacket() {
-        }
-
-        public static void encode(FurnaceRSRefillOrePacket msg, FriendlyByteBuf buf) {
-        }
-
-        public static FurnaceRSRefillOrePacket decode(FriendlyByteBuf buf) {
-            return new FurnaceRSRefillOrePacket();
-        }
-
-        public static void handle(FurnaceRSRefillOrePacket msg, Supplier<NetworkEvent.Context> ctx) {
-            ctx.get().enqueueWork(() -> {
-                ServerPlayer player = ctx.get().getSender();
-                if (player == null) return;
-                if (player.containerMenu instanceof PortableFurnaceMenu m) m.refillOreFromNetwork();
-            });
-            ctx.get().setPacketHandled(true);
-        }
-    }
-
-    /** 熔炉：从 RS 网络提取燃料补入燃料槽。 */
-    public static final class FurnaceRSRefillFuelPacket {
-        public FurnaceRSRefillFuelPacket() {
-        }
-
-        public static void encode(FurnaceRSRefillFuelPacket msg, FriendlyByteBuf buf) {
-        }
-
-        public static FurnaceRSRefillFuelPacket decode(FriendlyByteBuf buf) {
-            return new FurnaceRSRefillFuelPacket();
-        }
-
-        public static void handle(FurnaceRSRefillFuelPacket msg, Supplier<NetworkEvent.Context> ctx) {
-            ctx.get().enqueueWork(() -> {
-                ServerPlayer player = ctx.get().getSender();
-                if (player == null) return;
-                if (player.containerMenu instanceof PortableFurnaceMenu m) m.refillFuelFromNetwork();
-            });
-            ctx.get().setPacketHandled(true);
-        }
-    }
+    // 熔炉「补矿 / 补燃料」两个包已拆成独立文件：network/c2s/FurnaceRSRefill*.java
 
     /**
      * 收藏切换：切换属性的收藏状态（客户端 → 服务器）。
@@ -2281,27 +2063,7 @@ public final class NetworkHandler {
         }
     }
 
-    /** 熔炉：将输出槽的成品存入 RS 网络。 */
-    public static final class FurnaceRSDepositPacket {
-        public FurnaceRSDepositPacket() {
-        }
-
-        public static void encode(FurnaceRSDepositPacket msg, FriendlyByteBuf buf) {
-        }
-
-        public static FurnaceRSDepositPacket decode(FriendlyByteBuf buf) {
-            return new FurnaceRSDepositPacket();
-        }
-
-        public static void handle(FurnaceRSDepositPacket msg, Supplier<NetworkEvent.Context> ctx) {
-            ctx.get().enqueueWork(() -> {
-                ServerPlayer player = ctx.get().getSender();
-                if (player == null) return;
-                if (player.containerMenu instanceof PortableFurnaceMenu m) m.depositProductsToNetwork();
-            });
-            ctx.get().setPacketHandled(true);
-        }
-    }
+    // 熔炉「存入产物」包已拆成独立文件：network/c2s/FurnaceRSDepositPacket.java
 
     // ══════════ 网络库存查询 / 同步 ══════════
 
@@ -2545,6 +2307,85 @@ public final class NetworkHandler {
     }
 
     /**
+     * 随身装备回收台的回收包（客户端 → 服务器）：把槽里的装备拆成材料与附魔书。
+     * <p>
+     * 三道闸门与附魔台一致：
+     * <ol>
+     *   <li>必须正开着回收台菜单（{@link PortableSalvageMenu}）；</li>
+     *   <li>「随身回收台」开关必须激活（被「功能开关」关掉时同样拦住）；</li>
+     *   <li>产出由服务端按客户端选中的那条合成配方重新算（{@link PortableSalvage}），
+     *       客户端的预览只是展示；配方 id 对不上（双端配方集合不同）时退回默认配方。</li>
+     * </ol>
+     * 先扣装备再发材料，且材料走 {@code placeItemBackInInventory}（背包满就掉在脚下），
+     * 不会出现「物品没了、材料也没拿到」的情况。附魔在扣装备之前就读出来了，
+     * 每条附魔做成一本独立的附魔书一起返还。
+     */
+    public static final class SalvageActionPacket {
+
+        /** 客户端选中的合成配方 id：同一件物品有多种合成方式时由玩家切换，服务端按它结账。 */
+        private final ResourceLocation recipeId;
+
+        public SalvageActionPacket(ResourceLocation recipeId) {
+            this.recipeId = recipeId;
+        }
+
+        public static void encode(SalvageActionPacket msg, FriendlyByteBuf buf) {
+            // 拆哪件物品由服务端读菜单槽位决定，这里只带「用哪条配方」
+            buf.writeResourceLocation(msg.recipeId);
+        }
+
+        public static SalvageActionPacket decode(FriendlyByteBuf buf) {
+            return new SalvageActionPacket(buf.readResourceLocation());
+        }
+
+        public static void handle(SalvageActionPacket msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> {
+                ServerPlayer player = ctx.get().getSender();
+                if (player == null) return;
+                // 闸门一：必须是随身回收台菜单
+                if (!(player.containerMenu instanceof PortableSalvageMenu menu)) return;
+
+                PlayerStats stats = player.getCapability(PlayerStatsProvider.PLAYER_STATS).orElse(null);
+                // 闸门二：开关属性必须激活
+                if (stats == null || !stats.isToggleActive(PortableGuis.STAT_SALVAGE)) {
+                    player.displayClientMessage(Component.translatable(
+                            "message.infinitestats.tool_locked",
+                            Component.translatable("stat.infinitestats." + PortableGuis.STAT_SALVAGE)), true);
+                    return;
+                }
+
+                ItemStack input = menu.getInput().getItem(0);
+                if (input.isEmpty()) {
+                    player.displayClientMessage(
+                            Component.translatable("message.infinitestats.salvage.no_item"), true);
+                    return;
+                }
+                List<ItemStack> results = PortableSalvage.results(input, player.level(), msg.recipeId);
+                if (results.isEmpty()) {
+                    player.displayClientMessage(
+                            Component.translatable("message.infinitestats.salvage.unsupported"), true);
+                    return;
+                }
+                Component name = input.getHoverName().copy();
+
+                // 闸门三：先扣装备再发材料。每次只拆一件（装备本身不可堆叠）
+                menu.getInput().removeItem(0, 1);
+                for (ItemStack out : results) {
+                    player.getInventory().placeItemBackInInventory(out);
+                }
+
+                player.displayClientMessage(
+                        Component.translatable("message.infinitestats.salvage.done", name), true);
+                player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+                        net.minecraft.sounds.SoundEvents.GRINDSTONE_USE,
+                        net.minecraft.sounds.SoundSource.PLAYERS, 0.7F, 1.0F);
+                menu.broadcastChanges();
+            });
+            ctx.get().setPacketHandled(true);
+        }
+    }
+
+    /**
      * 天气切换（客户端 → 服务器）：把**主世界**天气直接设成指定档位。
      * <p>
      * 档位 id：{@code clear} 晴 / {@code rain} 下雨 / {@code thunder} 雷暴；
@@ -2743,105 +2584,10 @@ public final class NetworkHandler {
     //   全部走反射（见 WaystonesCompat），没装传送石碑时列表恒为空。
     // ==================================================================
 
-    /** 传送石碑列表请求（客户端 → 服务端）：打开传送点面板时发一次。 */
-    public static final class WaystoneListRequestPacket {
-
-        public WaystoneListRequestPacket() {}
-
-        public static void encode(WaystoneListRequestPacket msg, FriendlyByteBuf buf) {
-            // 无字段
-        }
-
-        public static WaystoneListRequestPacket decode(FriendlyByteBuf buf) {
-            return new WaystoneListRequestPacket();
-        }
-
-        public static void handle(WaystoneListRequestPacket msg, Supplier<NetworkEvent.Context> ctx) {
-            ctx.get().enqueueWork(() -> {
-                ServerPlayer player = ctx.get().getSender();
-                if (player == null) return;
-                CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                        new WaystoneListPacket(com.infinitestats.compat.WaystonesCompat.getActivated(player)));
-            });
-            ctx.get().setPacketHandled(true);
-        }
-    }
-
-    /** 传送石碑列表同步（服务端 → 客户端）：写进静态字段供面板读取。 */
-    public static final class WaystoneListPacket {
-
-        private final List<WaystoneEntry> waystones;
-
-        public WaystoneListPacket(List<WaystoneEntry> waystones) {
-            this.waystones = waystones == null ? List.of() : waystones;
-        }
-
-        public static void encode(WaystoneListPacket msg, FriendlyByteBuf buf) {
-            buf.writeVarInt(msg.waystones.size());
-            for (WaystoneEntry entry : msg.waystones) {
-                buf.writeUUID(entry.uid);
-                buf.writeUtf(entry.name, 64);
-                buf.writeUtf(entry.dimension, 128);
-                buf.writeDouble(entry.x);
-                buf.writeDouble(entry.y);
-                buf.writeDouble(entry.z);
-            }
-        }
-
-        public static WaystoneListPacket decode(FriendlyByteBuf buf) {
-            int size = buf.readVarInt();
-            List<WaystoneEntry> list = new ArrayList<>(Math.max(0, size));
-            for (int i = 0; i < size; i++) {
-                UUID uid = buf.readUUID();
-                String name = buf.readUtf(64);
-                String dimension = buf.readUtf(128);
-                list.add(new WaystoneEntry(uid, name, dimension,
-                        buf.readDouble(), buf.readDouble(), buf.readDouble()));
-            }
-            return new WaystoneListPacket(list);
-        }
-
-        public static void handle(WaystoneListPacket msg, Supplier<NetworkEvent.Context> ctx) {
-            ctx.get().enqueueWork(() -> {
-                pendingWaystones = new ArrayList<>(msg.waystones);
-                waystoneListVersion++;
-            });
-            ctx.get().setPacketHandled(true);
-        }
-    }
-
-    /**
-     * 传送请求（客户端 → 服务端）：把玩家免费（不扣经验、不进冷却）传送到指定石碑。
-     * <p>
-     * 服务端只认「该玩家已激活的石碑」——客户端递上来的 UUID 会被拿去和他自己的列表比对，
-     * 不在列表里就什么都不做（见 {@code WaystonesCompat#teleport}）。
-     */
-    public static final class WaystoneTeleportPacket {
-
-        private final UUID uid;
-
-        public WaystoneTeleportPacket(UUID uid) {
-            this.uid = uid;
-        }
-
-        public static void encode(WaystoneTeleportPacket msg, FriendlyByteBuf buf) {
-            buf.writeUUID(msg.uid);
-        }
-
-        public static WaystoneTeleportPacket decode(FriendlyByteBuf buf) {
-            return new WaystoneTeleportPacket(buf.readUUID());
-        }
-
-        public static void handle(WaystoneTeleportPacket msg, Supplier<NetworkEvent.Context> ctx) {
-            ctx.get().enqueueWork(() -> {
-                ServerPlayer player = ctx.get().getSender();
-                if (player != null) {
-                    com.infinitestats.compat.WaystonesCompat.teleport(player, msg.uid);
-                }
-            });
-            ctx.get().setPacketHandled(true);
-        }
-    }
+    // 三个石碑包（请求列表 / 列表同步 / 传送）已拆成独立文件：
+    //   network/c2s/WaystoneListRequestPacket、network/s2c/WaystoneListPacket、
+    //   network/c2s/WaystoneTeleportPacket
+    // 列表结果仍写进本类的 pendingWaystones / waystoneListVersion 供面板读取。
 
     /**
      * 生物面板：服务端 → 客户端，要求打开（或刷新）目标生物的面板。
@@ -3308,6 +3054,20 @@ public final class NetworkHandler {
         public static final int WITHDRAW_NETWORK = 4;
         /** 把无尽背包里的物品存进外部存储网络。 */
         public static final int DEPOSIT_NETWORK = 5;
+        /** 切换原版工作台 / 背包 2×2 的自动补料开关。 */
+        public static final int TOGGLE_GRID_REFILL = 6;
+        /** 切换「打开容器时自动把容器里的物品收进无尽背包」开关。 */
+        public static final int TOGGLE_CONTAINER_AUTO_DEPOSIT = 7;
+        /** 把鼠标光标上拿着的那一摞收进无尽背包（对着网格点击时用）。 */
+        public static final int DEPOSIT_CARRIED = 8;
+        /**
+         * 光标上已经拿着同种物品时，对着网格再点一下 —— 像原版容器那样继续拿，把光标这摞补满。
+         * 和 {@link #WITHDRAW} 的区别：这里只取「光标还装得下」的数量，且一定挂在光标上，
+         * 不会落到物品栏里。
+         */
+        public static final int WITHDRAW_CURSOR = 9;
+        /** {@link #WITHDRAW_CURSOR} 的「存储网络」版。 */
+        public static final int WITHDRAW_CURSOR_NETWORK = 10;
 
         private final int action;
         private final ItemStack template;
@@ -3395,6 +3155,36 @@ public final class NetworkHandler {
                                     : Component.translatable("message.infinitestats.bag.nothing_to_store"), true);
                         }
                     }
+                    case TOGGLE_GRID_REFILL -> {
+                        PlayerStats stats = player.getCapability(PlayerStatsProvider.PLAYER_STATS).orElse(null);
+                        if (stats != null) {
+                            boolean enabled = !stats.isGridAutoRefillEnabled();
+                            stats.setGridAutoRefillEnabled(enabled);
+                            // 开关在属性快照里，回同步一次让界面按钮与服务端保持一致
+                            sendStatsSnapshot(player);
+                            player.displayClientMessage(Component.translatable(enabled
+                                    ? "message.infinitestats.bag.refill_on"
+                                    : "message.infinitestats.bag.refill_off"), true);
+                        }
+                    }
+                    case TOGGLE_CONTAINER_AUTO_DEPOSIT -> {
+                        PlayerStats stats = player.getCapability(PlayerStatsProvider.PLAYER_STATS).orElse(null);
+                        if (stats != null) {
+                            boolean enabled = !stats.isContainerAutoDepositEnabled();
+                            stats.setContainerAutoDepositEnabled(enabled);
+                            // 开关在属性快照里，回同步一次让界面按钮与服务端保持一致
+                            sendStatsSnapshot(player);
+                            player.displayClientMessage(Component.translatable(enabled
+                                    ? "message.infinitestats.bag.container_auto_on"
+                                    : "message.infinitestats.bag.container_auto_off"), true);
+                        }
+                    }
+                    case DEPOSIT_CARRIED ->
+                            com.infinitestats.bag.ItemBagActions.depositCarried(player);
+                    case WITHDRAW_CURSOR ->
+                            com.infinitestats.bag.ItemBagActions.withdrawToCursor(player, msg.template);
+                    case WITHDRAW_CURSOR_NETWORK ->
+                            com.infinitestats.bag.ItemBagActions.withdrawNetworkToCursor(player, msg.template);
                     default -> com.infinitestats.bag.ItemBagActions.sync(player);
                 }
             });
@@ -3439,6 +3229,8 @@ public final class NetworkHandler {
                                         id, inv, msg.parentKind),
                                 Component.translatable("screen.infinitestats.bag.title")),
                         buf -> buf.writeByte(msg.parentKind));
+                // 打开界面时同步一次属性数据：标题栏的「补料」开关要读到最新状态
+                sendStatsSnapshot(player);
             });
             ctx.get().setPacketHandled(true);
         }

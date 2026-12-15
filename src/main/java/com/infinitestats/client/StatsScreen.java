@@ -197,6 +197,7 @@ public class StatsScreen extends PanelScreen {
         icon("block_chance", Items.SHIELD);
         icon("absorption_shield", Items.GOLDEN_APPLE);
         icon("dodge_chance", Items.RABBIT_FOOT);
+        icon("invuln_duration", Items.TURTLE_HELMET);
         icon("debuff_immunity", Items.MILK_BUCKET);
         icon("invincibility", Items.END_CRYSTAL);
 
@@ -207,6 +208,8 @@ public class StatsScreen extends PanelScreen {
         icon("step_height", Items.LADDER);
         icon("fly_speed", Items.ELYTRA);
         icon("fly", Items.ELYTRA);
+        icon("elytra_speed", Items.ELYTRA);
+        icon("elytra_boost", Items.FIREWORK_ROCKET);
         icon("no_fall_damage", Items.FEATHER);
         icon("auto_step", Items.OAK_STAIRS);
         icon("dash_cooldown", Items.CLOCK);
@@ -242,6 +245,7 @@ public class StatsScreen extends PanelScreen {
         icon("cooldown_reduction", Items.ENDER_EYE);
         icon("cross_dimension_teleport", Items.ENDER_PEARL);
         icon("fixed_point_teleport", Items.LODESTONE);
+        icon("item_bag", Items.BUNDLE);
         icon("portable_crafting", Items.CRAFTING_TABLE);
         icon("portable_furnace", Items.FURNACE);
         icon("portable_anvil", Items.ANVIL);
@@ -267,6 +271,8 @@ public class StatsScreen extends PanelScreen {
         icon("portable_loom", Items.LOOM);
         icon("portable_cartography", Items.CARTOGRAPHY_TABLE);
         icon("portable_grindstone", Items.GRINDSTONE);
+        icon("portable_brewing", Items.BREWING_STAND);
+        icon("portable_salvage", Items.BLAST_FURNACE);
         icon("weather_control", Items.LIGHTNING_ROD);
         icon("chunk_loader", Items.BEACON);
         icon("entity_panel", Items.SPYGLASS);
@@ -1158,26 +1164,9 @@ public class StatsScreen extends PanelScreen {
             hoveredCardIndex = i;
             StatType stat = stats.get(cardIndex);
             int rightEdge = GUI_WIDTH - SCROLLBAR_W - 8;
-
-            if (stat.isToggle()) {
-                int toggleX = rightEdge - TOGGLE_W - 2;
-                int toggleY = cardY + (CARD_H - TOGGLE_H) / 2;
-                if (mouseX >= toggleX && mouseX < toggleX + TOGGLE_W &&
-                        mouseY >= toggleY && mouseY < toggleY + TOGGLE_H) {
-                    hoveredBtnType = 3;
-                }
-            } else {
-                int btnY = cardY + (CARD_H - BTN_H) / 2;
-                int minusX = rightEdge - BTN_W * 2 - 4;
-                int plusX = minusX + BTN_W + 4;
-                if (mouseX >= plusX && mouseX < plusX + BTN_W &&
-                        mouseY >= btnY && mouseY < btnY + BTN_H) {
-                    hoveredBtnType = 2; // plus
-                } else if (mouseX >= minusX && mouseX < minusX + BTN_W &&
-                        mouseY >= btnY && mouseY < btnY + BTN_H) {
-                    hoveredBtnType = 1; // minus
-                }
-            }
+            int btn = CardHit.buttonAt(mouseX, mouseY, cardY, rightEdge, stat.isToggle(),
+                    CARD_H, BTN_W, BTN_H, TOGGLE_W, TOGGLE_H);
+            if (btn != CardHit.NONE) hoveredBtnType = btn;
             return;
         }
     }
@@ -1204,26 +1193,9 @@ public class StatsScreen extends PanelScreen {
             // 属性卡片 — 检测按钮区域
             StatType stat = entry.stat;
             int rightEdge = GUI_WIDTH - SCROLLBAR_W - 8;
-
-            if (stat.isToggle()) {
-                int toggleX = rightEdge - TOGGLE_W - 2;
-                int toggleY = cardY + (CARD_H - TOGGLE_H) / 2;
-                if (mouseX >= toggleX && mouseX < toggleX + TOGGLE_W &&
-                        mouseY >= toggleY && mouseY < toggleY + TOGGLE_H) {
-                    hoveredBtnType = 3;
-                }
-            } else {
-                int btnY = cardY + (CARD_H - BTN_H) / 2;
-                int minusX = rightEdge - BTN_W * 2 - 4;
-                int plusX = minusX + BTN_W + 4;
-                if (mouseX >= plusX && mouseX < plusX + BTN_W &&
-                        mouseY >= btnY && mouseY < btnY + BTN_H) {
-                    hoveredBtnType = 2;
-                } else if (mouseX >= minusX && mouseX < minusX + BTN_W &&
-                        mouseY >= btnY && mouseY < btnY + BTN_H) {
-                    hoveredBtnType = 1;
-                }
-            }
+            int btn = CardHit.buttonAt(mouseX, mouseY, cardY, rightEdge, stat.isToggle(),
+                    CARD_H, BTN_W, BTN_H, TOGGLE_W, TOGGLE_H);
+            if (btn != CardHit.NONE) hoveredBtnType = btn;
             return;
         }
     }
@@ -1885,8 +1857,7 @@ public class StatsScreen extends PanelScreen {
     }
 
     private boolean isMouseInCard(int mouseX, int mouseY, int cardX, int cardY, int cardWidth) {
-        return mouseX >= cardX && mouseX < cardX + cardWidth &&
-                mouseY >= cardY && mouseY < cardY + CARD_H;
+        return CardHit.inside(mouseX, mouseY, cardX, cardY, cardWidth, CARD_H);
     }
 
     private boolean isMouseOnScrollbar(int mouseX, int mouseY) {

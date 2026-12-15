@@ -87,10 +87,20 @@ public class AttributeHandler implements StatEffectHandler {
 
         float value = stats.getStatValue(stat);
         String primaryName = stat.getAttributeName();
+        boolean diag = com.infinitestats.util.diag.Diag.enabled();
 
         for (Map.Entry<String, Attribute> entry : targets.entrySet()) {
             AttributeInstance instance = player.getAttribute(entry.getValue());
-            if (instance == null) continue;
+            if (instance == null) {
+                if (diag) {
+                    com.infinitestats.util.diag.Diag.trace("attribute.apply", player.getName().getString(),
+                                    "applyAttribute", player.tickCount)
+                            .step("attribute_exists", false, "attribute=" + entry.getKey())
+                            .step("stat_value", true, "stat=" + stat.getId() + " value=" + value)
+                            .commit(com.infinitestats.util.diag.Outcome.SKIP, "attribute_missing");
+                }
+                continue;
+            }
 
             // 主属性沿用旧 UUID，避免升级后旧存档里的修改器残留
             boolean primary = entry.getKey().equals(primaryName);
@@ -109,6 +119,13 @@ public class AttributeHandler implements StatEffectHandler {
                         value,
                         AttributeModifier.Operation.ADDITION
                 ));
+                if (diag) {
+                    com.infinitestats.util.diag.Diag.trace("attribute.apply", player.getName().getString(),
+                                    "applyAttribute", player.tickCount)
+                            .step("attribute_exists", true, "attribute=" + entry.getKey())
+                            .step("write_modifier", true, "stat=" + stat.getId() + " value=" + value)
+                            .commit(com.infinitestats.util.diag.Outcome.PASS, "modifier_applied");
+                }
             }
         }
     }

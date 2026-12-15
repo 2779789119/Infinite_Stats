@@ -23,6 +23,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * <p>
  * 目标类在 FTB Quests 里，模组没装时由 {@code InfiniteStatsMixinPlugin} 直接跳过；
  * 方法名对不上时注入失败也不会崩（{@code defaultRequire: 0}）。
+ * <p>
+ * 这里同时兜住<b>旧版本</b>的物品检测任务：2001.4.13 及更早没有「物品清单出口」，
+ * {@code FtbQuestsInventoryMixin} 注入不进去，改由 {@code FtbTaskCompat} 在本注入点补算进度。
  */
 @Mixin(value = ItemTask.class, remap = false)
 public class FtbQuestsItemTaskMixin {

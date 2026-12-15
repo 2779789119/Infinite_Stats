@@ -83,10 +83,10 @@ public class PortableCraftingMenu extends AbstractContainerMenu {
         this.stats = inv.player.getCapability(PlayerStatsProvider.PLAYER_STATS).orElseGet(PlayerStats::new);
         // 倍率视图与成品去向：随容器数据自动同步到客户端
         //   index 0 = 倍率；index 1 = 成品去向（0=背包，1=存储）；index 2 = 点数是否够再升一级
-        //   index 3 = 复制模式（0=关，1=开）
+        //   index 3 = 复制模式（0=关，1=开）；index 4 = 取出成品后自动补料（0=关，1=开）
         this.data = new ContainerData() {
             /** 客户端读这份同步值，服务端按实时数据计算（同随身熔炉的写法）。 */
-            private final int[] synced = new int[4];
+            private final int[] synced = new int[5];
 
             @Override
             public int getCount() {
@@ -101,6 +101,7 @@ public class PortableCraftingMenu extends AbstractContainerMenu {
                     case 1 -> outputToStorage ? 1 : 0;
                     case 2 -> stats.getAvailablePoints() >= Config.CRAFTING_MULTIPLIER_COST.get() ? 1 : 0;
                     case 3 -> copyMode ? 1 : 0;
+                    case 4 -> stats.isCraftingAutoRefillEnabled() ? 1 : 0;
                     default -> 0;
                 };
             }
@@ -180,6 +181,18 @@ public class PortableCraftingMenu extends AbstractContainerMenu {
         if (level.isClientSide()) return;
         this.copyMode = !this.copyMode;
         this.refreshResult();
+        this.broadcastChanges();
+    }
+
+    /** 取出成品后是否自动补料（随身工作台专属开关；原版工作台走无尽背包里的那个）。 */
+    public boolean isCraftingAutoRefillEnabled() {
+        return data.get(4) != 0;
+    }
+
+    /** 切换自动补料开关（仅服务端执行，切换后同步给客户端刷新按钮）。只影响随身工作台。 */
+    public void toggleCraftingAutoRefill() {
+        if (level.isClientSide()) return;
+        stats.setCraftingAutoRefillEnabled(!stats.isCraftingAutoRefillEnabled());
         this.broadcastChanges();
     }
 
@@ -468,6 +481,8 @@ public class PortableCraftingMenu extends AbstractContainerMenu {
          * @return 是否真的补进了东西（没补就不用再广播一次容器内容）
          */
         private boolean refill(Player player, ItemStack[] before) {
+            // 玩家在界面上关掉了自动补料：材料照常消耗，不自动补
+            if (!menu.isCraftingAutoRefillEnabled()) return false;
             List<NetworkHandle> nets = NetworkIO.getNetworks(player, PlayerStats.SCOPE_CRAFTING);
             boolean changed = false;
             for (int i = 0; i < before.length; i++) {

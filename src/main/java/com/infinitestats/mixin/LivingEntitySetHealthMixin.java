@@ -1,0 +1,27 @@
+package com.infinitestats.mixin;
+
+import com.infinitestats.handler.BanHealingHandler;
+import net.minecraft.world.entity.LivingEntity;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+/**
+ * 禁疗的「直接加血 / 增血」拦截点。
+ * <p>
+ * 只拦 {@code setHealth} 把血量<b>上调</b>（> 当前血量）：扣血、致死写 0、以及本模组自己的回血
+ * （走 {@link BanHealingHandler#runBypassed}）一律放行。治疗（{@code heal}）内部也经由 setHealth
+ * 落地，因此这里同时兜住了 heal / 药水 / 自然回血 / 其它模组直接改血量的路径。
+ */
+@Mixin(LivingEntity.class)
+public abstract class LivingEntitySetHealthMixin {
+
+    @Inject(method = "setHealth", at = @At("HEAD"), cancellable = true)
+    private void infinitestats$blockBannedHeal(float health, CallbackInfo ci) {
+        LivingEntity self = (LivingEntity) (Object) this;
+        if (BanHealingHandler.shouldBlockHealthGain(self, health)) {
+            ci.cancel();
+        }
+    }
+}

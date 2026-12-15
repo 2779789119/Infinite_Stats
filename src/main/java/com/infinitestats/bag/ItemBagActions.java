@@ -10,6 +10,7 @@ import com.infinitestats.util.ItemSort;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.network.PacketDistributor;
 
@@ -93,6 +94,7 @@ public final class ItemBagActions {
 
         int want = amount <= 0 ? 1 : amount;
         ItemStack got = bag.extract(template, want);
+        if (got.isEmpty()) got = bag.extractOnly(template, want);
         if (got.isEmpty()) {
             player.displayClientMessage(
                     Component.translatable("message.infinitestats.bag.empty_entry"), true);
@@ -100,18 +102,113 @@ public final class ItemBagActions {
             return;
         }
 
-        // Inventory#add 会把传入的栈改写成「没放下」的剩余部分
-        ItemStack left = got.copy();
-        player.getInventory().add(left);
+        // 单击（一次一件）跟着鼠标走；Shift 取 64 / Ctrl 取全部这种「快捷键取出」直接进物品栏，
+        // 和原版容器的 Shift 快速移动一个语义 —— 整批的东西挂在鼠标上反而没法放
+        ItemStack left = giveToPlayer(player, got, want <= 1);
         if (!left.isEmpty()) {
-            // 玩家身上放不下：原样退回背包，不丢在地上
-            bag.insert(left);
+            // 光标和物品栏都放不下：只退没放下的那部分，不丢在地上
+            got.setCount(left.getCount());
+            bag.insert(got);
             player.displayClientMessage(
                     Component.translatable("message.infinitestats.bag.inventory_full"), true);
         }
         player.getInventory().setChanged();
         player.containerMenu.broadcastChanges();
         sync(player);
+    }
+
+    /**
+     * 光标上正拿着<b>同一种</b>物品时，对着网格再点一下 —— 和原版容器一样「继续拿」，把光标这摞补满。
+     * <p>
+     * 原版里拿着东西点同种物品的槽位，取的是「槽里有多少」与「光标还差多少」里小的那个；
+     * 这里没有真实槽位，就按光标还能装多少（{@link ItemStack#getMaxStackSize()} - 当前数量）
+     * 从背包里取同样多 —— 一件不多、一件不少。光标已经满了、或者拿的是别的东西就什么都不做。
+     */
+    public static void withdrawToCursor(ServerPlayer player, ItemStack template) {
+        if (template == null || template.isEmpty()) return;
+        ItemBag bag = bagOf(player);
+        if (bag == null) return;
+
+        int room = cursorRoom(player, template);
+        if (room <= 0) return;
+
+        ItemStack got = bag.extract(template, room);
+        if (got.isEmpty()) got = bag.extractOnly(template, room);
+        if (got.isEmpty()) {
+            player.displayClientMessage(
+                    Component.translatable("message.infinitestats.bag.empty_entry"), true);
+            sync(player);
+            return;
+        }
+        ItemStack left = putOnCursor(player, got);
+        if (!left.isEmpty()) bag.insert(left);
+        player.getInventory().setChanged();
+        player.containerMenu.broadcastChanges();
+        sync(player);
+    }
+
+    /** 光标上同种物品还能再装多少件（光标空着、或拿的是别的东西 → 0）。 */
+    private static int cursorRoom(ServerPlayer player, ItemStack template) {
+        AbstractContainerMenu menu = player.containerMenu;
+        if (menu == null) return 0;
+        ItemStack carried = menu.getCarried();
+        if (carried.isEmpty() || !ItemStack.isSameItemSameTags(carried, template)) return 0;
+        return Math.max(0, carried.getMaxStackSize() - carried.getCount());
+    }
+
+    /**
+     * 把取出的物品交给玩家 —— <b>优先挂到鼠标光标上</b>，和原版从容器里拿东西一样。
+     * <p>
+     * 以前是先塞 36 格、塞不下才挂光标：无尽背包会把地上的掉落自动收走，玩家的物品栏
+     * 经常长期是满的，于是点一下取物先被塞进某一格、鼠标上反而空着，和原版手感完全不同；
+     * 鼠标上已经有东西时更别扭 —— 取出的物品绕过光标直接进包，看起来像「点了没反应」。
+     * <p>
+     * 现在的顺序：光标（空 → 放上去；同类未满 → 合并）→ 物品栏 → 都放不下才退回背包。
+     * 光标一次最多挂一摞（{@link ItemStack#getMaxStackSize()}）。批量取出（Shift 64 /
+     * Ctrl 全部）由调用方传 {@code cursorFirst = false} 直接进物品栏，不走光标。
+     *
+     * @param cursorFirst 是否优先挂光标（单击取物 true；Shift / Ctrl 批量取出、滑动取出 false）
+     * @return 没放下的部分（空 = 全部到手）
+     */
+    private static ItemStack giveToPlayer(ServerPlayer player, ItemStack stack, boolean cursorFirst) {
+        ItemStack left = stack.copy();
+        if (cursorFirst) left = putOnCursor(player, left);
+        if (!left.isEmpty()) player.getInventory().add(left);
+        if (!left.isEmpty() && !cursorFirst) left = putOnCursor(player, left);
+        return left;
+    }
+
+    /** 把一摞物品挂到光标上（能挂多少挂多少），返回没挂上的部分。 */
+    private static ItemStack putOnCursor(ServerPlayer player, ItemStack stack) {
+        AbstractContainerMenu menu = player.containerMenu;
+        if (menu == null || stack.isEmpty()) return stack;
+
+        ItemStack carried = menu.getCarried();
+        int cap = Math.max(1, stack.getMaxStackSize());
+        int take;
+        if (carried.isEmpty()) {
+            take = Math.min(stack.getCount(), cap);
+            menu.setCarried(stack.copyWithCount(take));
+        } else if (ItemStack.isSameItemSameTags(carried, stack)) {
+            take = Math.min(stack.getCount(), cap - carried.getCount());
+            if (take <= 0) return stack;
+            carried.grow(take);
+            menu.setCarried(carried);
+        } else {
+            // 光标上挂着别的东西：这一摞放不上去，交给物品栏
+            return stack;
+        }
+        syncCarried(player, menu);
+        return take >= stack.getCount()
+                ? ItemStack.EMPTY
+                : stack.copyWithCount(stack.getCount() - take);
+    }
+
+    /** 光标物品不在 {@code broadcastChanges} 的同步范围内，必须单独发一次 -1 号槽位。 */
+    private static void syncCarried(ServerPlayer player, AbstractContainerMenu menu) {
+        if (player.connection == null) return;
+        player.connection.send(new net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket(
+                menu.containerId, menu.getStateId(), -1, menu.getCarried()));
     }
 
     /**
@@ -126,6 +223,16 @@ public final class ItemBagActions {
      * @return 实际收进去的件数
      */
     public static int depositOpenContainer(ServerPlayer player) {
+        return depositOpenContainer(player, true);
+    }
+
+    /**
+     * {@link #depositOpenContainer(ServerPlayer)} 的可控版本。
+     *
+     * @param syncClient 是否立刻把背包内容全量推给客户端。自动存入每 0.5 秒跑一次，
+     *                   那时候玩家看的是容器界面、不是背包，没必要每次都推一份全量背包。
+     */
+    public static int depositOpenContainer(ServerPlayer player, boolean syncClient) {
         ItemBag bag = bagOf(player);
         if (bag == null) return 0;
         net.minecraft.world.inventory.AbstractContainerMenu menu = player.containerMenu;
@@ -147,7 +254,7 @@ public final class ItemBagActions {
         }
         if (moved > 0) {
             menu.broadcastChanges();
-            sync(player);
+            if (syncClient) sync(player);
         }
         return moved;
     }
@@ -196,15 +303,16 @@ public final class ItemBagActions {
             ItemStack got = network
                     ? NetworkIO.extract(nets, t.copyWithCount(1), want)
                     : bag.extract(t, want);
+            if (got.isEmpty() && !network) got = bag.extractOnly(t, want);
             if (got.isEmpty()) continue;
-            ItemStack left = got.copy();
-            player.getInventory().add(left);
+            // 滑动是批量操作：先进物品栏，剩余才挂光标；都放不下就原路退回
+            ItemStack left = giveToPlayer(player, got, false);
+            moved += Math.max(0, got.getCount() - left.getCount());
             if (!left.isEmpty()) {
-                // 身上放不下：原路退回，不丢在地上
-                if (network) NetworkIO.insert(nets, left);
-                else bag.insert(left);
+                got.setCount(left.getCount());
+                if (network) NetworkIO.insert(nets, got);
+                else bag.insert(got);
             }
-            moved += got.getCount() - left.getCount();
         }
         if (moved > 0) {
             player.getInventory().setChanged();
@@ -282,6 +390,37 @@ public final class ItemBagActions {
             sync(player);
         }
         return moved;
+    }
+
+    /**
+     * 把鼠标光标上拿着的那一摞收进无尽背包。
+     * <p>
+     * 无尽背包界面的网格不是真实槽位，鼠标上的物品点不到可放置的位置；
+     * 对着网格点击时就用这个动作把手里这摞存进去 —— 语义是「放下」，<b>不会</b>
+     * 再顺手取出点中的那件（那是原版槽位的「对调」，这里不做）。
+     * <b>只认当前打开容器的光标物品</b>，物品本来就属于玩家，任何菜单下调用都安全。
+     *
+     * @return 收进背包的数量（0 = 光标上没有东西）
+     */
+    public static int depositCarried(ServerPlayer player) {
+        ItemBag bag = bagOf(player);
+        AbstractContainerMenu menu = player.containerMenu;
+        if (bag == null || menu == null) return 0;
+
+        ItemStack carried = menu.getCarried();
+        if (carried.isEmpty()) return 0;
+
+        int before = carried.getCount();
+        long rest = bag.insert(carried);
+        int left = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, rest));
+        menu.setCarried(left > 0 ? carried.copyWithCount(left) : ItemStack.EMPTY);
+
+        player.getInventory().setChanged();
+        // 光标物品不走 broadcastChanges，必须单独发一次，否则客户端还挂着已经存进去的那摞
+        syncCarried(player, menu);
+        menu.broadcastChanges();
+        sync(player);
+        return before - left;
     }
 
     /** 把背包内容全量推给客户端（按 {@link #SYNC_BATCH} 条分包）。 */
@@ -458,16 +597,48 @@ public final class ItemBagActions {
             return;
         }
 
-        ItemStack left = got.copy();
-        player.getInventory().add(left);
+        // 单击（一次一件）跟着鼠标走；Shift 取 64 / Ctrl 取全部这种「快捷键取出」直接进物品栏，
+        // 和原版容器的 Shift 快速移动一个语义 —— 整批的东西挂在鼠标上反而没法放
+        ItemStack left = giveToPlayer(player, got, want <= 1);
         if (!left.isEmpty()) {
-            NetworkIO.insert(nets, left);
+            got.setCount(left.getCount());
+            NetworkIO.insert(nets, got);
             player.displayClientMessage(
                     Component.translatable("message.infinitestats.bag.inventory_full"), true);
         }
         player.getInventory().setChanged();
         player.containerMenu.broadcastChanges();
         // 缓存里的数量已经过时；刷新由客户端带上当前搜索词重新请求（这样不会把界面重置成全量）
+        invalidateNetworkCache(player);
+    }
+
+    /**
+     * 「存储网络」版的 {@link #withdrawToCursor}：光标上已经拿着同种物品，
+     * 点一下网络里的那件就把光标这一摞补满，和原版容器继续拿一致。
+     */
+    public static void withdrawNetworkToCursor(ServerPlayer player, ItemStack template) {
+        if (template == null || template.isEmpty()) return;
+        List<NetworkHandle> nets = networksWithoutBag(player);
+        if (nets.isEmpty()) {
+            player.displayClientMessage(Component.literal(NetworkIO.noNetworkMessage()), true);
+            invalidateNetworkCache(player);
+            return;
+        }
+
+        int room = cursorRoom(player, template);
+        if (room <= 0) return;
+
+        ItemStack got = NetworkIO.extract(nets, template.copyWithCount(1), room);
+        if (got.isEmpty()) {
+            player.displayClientMessage(
+                    Component.translatable("message.infinitestats.bag.empty_entry"), true);
+            invalidateNetworkCache(player);
+            return;
+        }
+        ItemStack left = putOnCursor(player, got);
+        if (!left.isEmpty()) NetworkIO.insert(nets, left);
+        player.getInventory().setChanged();
+        player.containerMenu.broadcastChanges();
         invalidateNetworkCache(player);
     }
 

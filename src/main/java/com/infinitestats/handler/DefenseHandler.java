@@ -123,7 +123,7 @@ public class DefenseHandler implements StatEffectHandler {
         float regen = stats.getStatValue(StatType.fromId("health_regen"));
         if (regen != 0 && player.getHealth() > 0) {
             if (regen > 0 && player.getHealth() < player.getMaxHealth()) {
-                player.heal(regen);
+                BanHealingHandler.runBypassed(() -> player.heal(regen));
             } else if (regen < 0) {
                 // 负回血 = 生命流失（不能通过回血类型伤害触发，直接扣血）
                 float damage = Math.min(-regen, player.getHealth() - 0.5f);
@@ -356,7 +356,7 @@ public class DefenseHandler implements StatEffectHandler {
             // 复活后立刻再死（还会白白吃掉冷却）。
             float reviveHealth = Math.min(player.getMaxHealth(),
                     Math.max(1.0f, player.getMaxHealth() * Config.AUTO_REVIVE_HEALTH_PERCENT.get().floatValue()));
-            player.setHealth(reviveHealth);
+            BanHealingHandler.setHealthBypassed(player, reviveHealth);
             player.setAirSupply(player.getMaxAirSupply());
             // 复活成功 = 死亡流程被拦下，零血兜底继续对这个实体生效
             stats.clearDeathStarted();
@@ -459,7 +459,7 @@ public class DefenseHandler implements StatEffectHandler {
 
         // 在虚空里往往已经掉到个位数血，拉回后不回血的话落地很容易被怪补刀
         float target = player.getMaxHealth() * Config.AUTO_REVIVE_HEALTH_PERCENT.get().floatValue();
-        player.setHealth(Math.min(player.getMaxHealth(),
+        BanHealingHandler.setHealthBypassed(player, Math.min(player.getMaxHealth(),
                 Math.max(player.getHealth(), Math.max(1.0f, target))));
         player.setAirSupply(player.getMaxAirSupply());
 
@@ -539,6 +539,18 @@ public class DefenseHandler implements StatEffectHandler {
     }
 
     /**
+     * 玩家此刻是否「本来就不该死」：无敌开关开启，或还在复活无敌窗口内。
+     * <p>
+     * 只收<b>没有冷却、没有消耗</b>的免死来源。自动复活挂在冷却上，塞进来会让死亡事件的
+     * LOWEST 反取消变成无限复活 —— 那一层必须继续走 {@link #handleAutoRevive}。
+     * <p>
+     * 服务端与客户端都能调用（只读 stats 与游戏时间），HUD 想显示「无敌中」时不必自己推一遍。
+     */
+    public static boolean isDeathProtected(ServerPlayer player, PlayerStats stats) {
+        return stats.isToggleActive("invincibility") || isReviveInvulnerable(player, stats);
+    }
+
+    /**
      * 为无敌玩家补满生命值
      */
     public static void applyInvincibilityTick(ServerPlayer player, PlayerStats stats) {
@@ -547,7 +559,7 @@ public class DefenseHandler implements StatEffectHandler {
         if (player.isDeadOrDying() || stats.isDeathStarted()) return;
         if (stats.isToggleActive("invincibility")) {
             if (player.getHealth() < player.getMaxHealth()) {
-                player.setHealth(player.getMaxHealth());
+                BanHealingHandler.setHealthBypassed(player, player.getMaxHealth());
             }
         }
     }
@@ -595,6 +607,55 @@ public class DefenseHandler implements StatEffectHandler {
     public static byte tryAvoidProjectile(ServerPlayer player, PlayerStats stats,
                                           net.minecraft.world.entity.Entity projectile) {
         return tryAvoid(player, stats, projectile);
+    }
+
+    /**
+     * 绕过伤害事件链的掉血补偿用：没有真实 {@code DamageSource} 时用一个独立的键，
+     * 不与本 tick 真实事件的来源共用缓存（每 tick 一次调用，每次新建键即可）。
+     */
+    public static byte tryAvoidSynthetic(ServerPlayer player, PlayerStats stats) {
+        return tryAvoid(player, stats, new Object());
+    }
+
+    /**
+     * 血量对账：捕获「绕过标准伤害事件链」的非致死掉血，并补一次闪避 / 格挡判定。
+     * <p>
+     * 判定条件（缺一不可）：
+     * <ul>
+     *   <li>上一 tick 结束时的血量快照有效（{@code > 0}），当前血量 {@code > 0} 且确实下降超过阈值；</li>
+     *   <li>本 tick 没有走过任何标准伤害事件（{@link PlayerStats#getLastDamageEventTick()}）；
+     *       有事件时说明掉血由事件层处理，跳过（宁可漏，不误伤）；</li>
+     *   <li>玩家未被移除、死亡流程未放行（{@link PlayerStats#isDeathStarted()}）—— 真死放行。</li>
+     * </ul>
+     * 命中闪避 / 格挡时把血量恢复到快照并返回 true；调用方负责同步客户端。
+     */
+    public static boolean reconcileHealthBypass(ServerPlayer player, PlayerStats stats) {
+        if (player.isRemoved() || stats.isDeathStarted()) return false;
+        float prevHp = stats.getLastKnownHealth();
+        if (!(prevHp > 0) || !Float.isFinite(prevHp)) return false;
+        float nowHp = player.getHealth();
+        if (!(nowHp > 0)) return false; // 归零交给 preventZeroHealth / 死亡流程
+        if (nowHp >= prevHp - 0.01f) return false;
+        if (stats.getLastDamageEventTick() == player.tickCount) return false;
+
+        byte avoid = tryAvoidSynthetic(player, stats);
+        com.infinitestats.util.diag.Diag.Trace trace = com.infinitestats.util.diag.Diag.trace(
+                "defense.health_reconcile", player.getName().getString(), "onPlayerTick", player.tickCount);
+        trace.step("health_drop", true, "hp=" + prevHp + "->" + nowHp);
+        if (avoid != AVOID_NONE) {
+            player.setHealth(Math.min(player.getMaxHealth(), prevHp));
+            player.deathTime = 0;
+            player.displayClientMessage(
+                    net.minecraft.network.chat.Component.translatable(avoid == AVOID_DODGE
+                            ? "message.infinitestats.dodged"
+                            : "message.infinitestats.blocked"), true);
+            trace.step("avoid", true, avoid == AVOID_DODGE ? "dodged" : "blocked")
+                    .commit(com.infinitestats.util.diag.Outcome.PASS);
+            return true;
+        }
+        trace.step("avoid", false, "roll_not_triggered")
+                .commit(com.infinitestats.util.diag.Outcome.SKIP, "bypass_damage_applied");
+        return false;
     }
 
     private static byte tryAvoid(ServerPlayer player, PlayerStats stats, Object key) {
@@ -651,7 +712,7 @@ public class DefenseHandler implements StatEffectHandler {
         if (!(restore > 0) || !Float.isFinite(restore)) {
             restore = Math.max(1.0f, player.getMaxHealth() * 0.5f);
         }
-        player.setHealth(Math.min(player.getMaxHealth(), Math.max(1.0f, restore)));
+        BanHealingHandler.setHealthBypassed(player, Math.min(player.getMaxHealth(), Math.max(1.0f, restore)));
         player.deathTime = 0;
         player.setAirSupply(player.getMaxAirSupply());
         return true;
@@ -675,7 +736,7 @@ public class DefenseHandler implements StatEffectHandler {
 
         float restore = stats.getLastKnownHealth();
         if (!(restore > 0) || !Float.isFinite(restore)) restore = 1.0f;
-        player.setHealth(Math.min(player.getMaxHealth(), Math.max(1.0f, restore)));
+        BanHealingHandler.setHealthBypassed(player, Math.min(player.getMaxHealth(), Math.max(1.0f, restore)));
         player.deathTime = 0;
         player.setAirSupply(player.getMaxAirSupply());
         player.fallDistance = 0;
@@ -745,17 +806,61 @@ public class DefenseHandler implements StatEffectHandler {
     }
 
     /**
+     * 反伤重入保护：反伤造成的伤害本身不再触发新的反伤，
+     * 避免 PvP 中双方都带反伤 / 闪避时互相反射形成无限递归。
+     */
+    private static final ThreadLocal<Boolean> REFLECTING = ThreadLocal.withInitial(() -> false);
+
+    /**
      * 处理伤害反射
      */
-    public static void applyDamageReflection(ServerPlayer player, PlayerStats stats, 
+    public static void applyDamageReflection(ServerPlayer player, PlayerStats stats,
             float amount, LivingEntity attacker) {
+        reflectToAttacker(player, stats, amount, attacker);
+    }
+
+    /**
+     * 闪避 / 格挡成功时的反伤：按 {@code damage_reflection} 比例把被挡下的这一击反弹给攻击者。
+     * <p>
+     * 闪避 / 格挡会取消 {@code LivingAttackEvent}，后续 {@code LivingHurtEvent} 不会触发，
+     * 原反伤入口收不到这次攻击，所以在闪避 / 格挡判定成功处单独补一次。
+     * 基数取本次攻击的原始伤害（{@code LivingAttackEvent#getAmount()}），
+     * 受 {@code Combat.damageReflectionCap} 上限钳制。
+     *
+     * @return true = 已对攻击者施加反伤
+     */
+    public static boolean applyAvoidReflection(ServerPlayer player, PlayerStats stats,
+                                               float blockedAmount, net.minecraft.world.damagesource.DamageSource source) {
+        if (source == null || !(blockedAmount > 0) || Float.isNaN(blockedAmount)) return false;
+        LivingEntity attacker = null;
+        if (source.getEntity() instanceof LivingEntity byOwner && byOwner != player) {
+            attacker = byOwner;
+        } else if (source.getDirectEntity() instanceof LivingEntity byDirect && byDirect != player) {
+            attacker = byDirect;
+        }
+        if (attacker == null) return false;
+        return reflectToAttacker(player, stats, blockedAmount, attacker);
+    }
+
+    private static boolean reflectToAttacker(ServerPlayer player, PlayerStats stats,
+                                             float amount, LivingEntity attacker) {
+        if (attacker == null || attacker == player || !(amount > 0)) return false;
+        if (REFLECTING.get()) return false;
         float reflection = Math.min(stats.getStatValue(StatType.fromId("damage_reflection")),
                 Config.DAMAGE_REFLECTION_CAP.get().floatValue());
-        if (reflection > 0 && attacker != null && attacker != player) {
-            float reflectDmg = amount * reflection;
-            if (reflectDmg > 0) {
-                attacker.hurt(player.level().damageSources().thorns(player), reflectDmg);
-            }
+        if (!(reflection > 0)) return false;
+        double raw = (double) AttackHandler.sanitizeAmount(amount) * reflection;
+        if (!(raw > 0) || Double.isNaN(raw)) return false;
+        float reflectDmg = (float) Math.min(Float.MAX_VALUE, raw);
+        if (!(reflectDmg > 0)) return false;
+        REFLECTING.set(true);
+        try {
+            attacker.hurt(player.level().damageSources().thorns(player), reflectDmg);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            REFLECTING.remove();
         }
     }
 }

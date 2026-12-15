@@ -1,5 +1,6 @@
 package com.infinitestats.client;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.events.GuiEventListener;
@@ -36,9 +37,10 @@ import org.lwjgl.glfw.GLFW;
  * <h2>缩放</h2>
  * 默认「自动适配」：取 {@code min(1, 窗口宽/面板宽, 窗口高/面板高)} 并夹在
  * {@link ClientSettings#MIN_UI_SCALE}~{@link ClientSettings#MAX_UI_SCALE}，
- * 保证面板在任何分辨率下都尽量完整可见。面板右下角的百分比角标可点击在
- * 自动 / 手动之间切换，{@code Ctrl+滚轮} 调手动缩放、{@code Ctrl+0} 回到自动，
- * 设置保存在 {@code config/infinite_stats-client.json}。
+ * 保证面板在任何分辨率下都尽量完整可见。算出来的值还会向下对齐到物理像素的整数倍
+ * （见 {@link #snapToPhysicalPixel}）—— 不对齐的话物品图标和文字会被线性插值糊掉。
+ * 面板右下角的百分比角标可点击在自动 / 手动之间切换，{@code Ctrl+滚轮} 调手动缩放、
+ * {@code Ctrl+0} 回到自动，设置保存在 {@code config/infinite_stats-client.json}。
  */
 public abstract class PanelScreen extends Screen {
 
@@ -79,14 +81,44 @@ public abstract class PanelScreen extends Screen {
         float fitH = height / (float) Math.max(1, panelH());
         float fit = Math.min(fitW, fitH);
 
-        float scale = ClientSettings.autoFit ? Math.min(1f, fit) : ClientSettings.guiScale;
-        scale = Math.max(ClientSettings.MIN_UI_SCALE, Math.min(ClientSettings.MAX_UI_SCALE, scale));
+        float raw = ClientSettings.autoFit ? Math.min(1f, fit) : ClientSettings.guiScale;
+        uiScale = snapToPhysicalPixel(raw);
+        originX = clampOrigin(Math.round((width - panelW() * uiScale) / 2f) + ClientSettings.guiOffsetX,
+                width, panelW() * uiScale);
+        originY = clampOrigin(Math.round((height - panelH() * uiScale) / 2f) + ClientSettings.guiOffsetY,
+                height, panelH() * uiScale);
+    }
 
-        uiScale = scale;
-        originX = clampOrigin(Math.round((width - panelW() * scale) / 2f) + ClientSettings.guiOffsetX,
-                width, panelW() * scale);
-        originY = clampOrigin(Math.round((height - panelH() * scale) / 2f) + ClientSettings.guiOffsetY,
-                height, panelH() * scale);
+    /**
+     * 把面板缩放对齐到<b>物理像素的整数倍</b>。
+     *
+     * <h2>为什么必须对齐</h2>
+     * 面板是用 {@code pose.scale(uiScale)} 整体画的：物品图标是 16×16 贴图、文字是 9px 点阵字体，
+     * 只有「一个面板像素 = 整数个物理像素」时才是 1:1 采样。随手算出 0.84 这种值，配合原版
+     * GUI 缩放 4 就是每个纹素占 3.36 个物理像素 —— 线性插值一过，整个界面的物品图标和文字
+     * 就一起发虚（同一个界面里原版容器槽位是 1:1，对比特别明显）。原版容器永远清晰，正是因为
+     * 它从来不做非整数缩放。
+     * <p>
+     * 取「不超过原值的最大的整数倍」：既保证清晰，又保证面板不会因为取整而超出屏幕。
+     * 极端小窗口下退到 {@link ClientSettings#MIN_UI_SCALE}。
+     */
+    private static float snapToPhysicalPixel(float raw) {
+        float step = scaleStep();
+        float snapped = (float) Math.floor(raw / step) * step;
+        return Math.max(ClientSettings.MIN_UI_SCALE,
+                Math.min(ClientSettings.MAX_UI_SCALE, snapped));
+    }
+
+    /**
+     * 缩放的最小步长：<b>一个物理像素</b>。
+     * <p>
+     * 手动缩放（Ctrl+滚轮）必须按这个步长走 —— 按 0.05 走的话，取整之后好几格都是同一个值，
+     * 手感会变成「滚半天不动」，看上去像滚轮坏了。
+     */
+    protected static float scaleStep() {
+        Minecraft mc = Minecraft.getInstance();
+        double gui = mc == null || mc.getWindow() == null ? 1.0D : mc.getWindow().getGuiScale();
+        return (float) (1.0D / Math.max(1.0D, gui));
     }
 
     /**
@@ -489,8 +521,11 @@ public abstract class PanelScreen extends Screen {
         layout();
         // Ctrl + 滚轮 → 全局 UI 缩放（以当前实际值为起点，自动切到手动）
         if (Screen.hasControlDown()) {
+            // 步长 = 一个物理像素：每滚一格都还是整数倍，不会出现「滚了几格没反应」
+            float step = scaleStep();
+            float base = ClientSettings.autoFit ? uiScale : ClientSettings.guiScale;
             float next = Math.max(ClientSettings.MIN_UI_SCALE,
-                    Math.min(ClientSettings.MAX_UI_SCALE, uiScale + (float) (delta > 0 ? 0.05 : -0.05)));
+                    Math.min(ClientSettings.MAX_UI_SCALE, base + (delta > 0 ? step : -step)));
             ClientSettings.autoFit = false;
             ClientSettings.guiScale = next;
             saveScaleLater();

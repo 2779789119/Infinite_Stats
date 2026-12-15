@@ -1,0 +1,168 @@
+package com.infinitestats.handler;
+
+import com.infinitestats.util.diag.Diag;
+import com.infinitestats.util.diag.Outcome;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.LivingEntity;
+
+import java.util.function.Supplier;
+
+/**
+ * 禁疗（Heal Ban）—— 真实伤害的独立附带功能。
+ * <p>
+ * 被真实伤害命中的目标在持续时间内：
+ * <ul>
+ *   <li>治疗（{@code heal} / {@code LivingHealEvent}，含药水、自然回血、其它模组的治疗）被拦截；</li>
+ *   <li>直接加血 / 增血（{@code setHealth} 把血量上调）被拦截，下调（扣血 / 死亡）照常放行。</li>
+ * </ul>
+ * 本模组自身的一切回血 / 吸血 / 复活 / 无敌回满 / 零血兜底通过 {@link #runBypassed} 放过。
+ * <p>
+ * 状态存放在目标实体的持久数据里（到期 tick = 服务端游戏时间），不依赖额外的药水效果注册。
+ */
+public final class BanHealingHandler {
+
+    private static final String UNTIL_KEY = "infinitestats_ban_heal_until";
+    private static final String LEVEL_KEY = "infinitestats_ban_heal_level";
+
+    /** 本模组内部回血的放行深度标记（仅服务端线程使用）。 */
+    private static final ThreadLocal<Integer> BYPASS_DEPTH = ThreadLocal.withInitial(() -> 0);
+
+    private BanHealingHandler() {}
+
+    /** 当前调用是否处于「本模组自我保护」上下文中。 */
+    public static boolean bypassed() {
+        return BYPASS_DEPTH.get() > 0;
+    }
+
+    /** 在放行上下文中执行本模组的回血 / 加血调用（禁疗不拦截）。 */
+    public static void runBypassed(Runnable action) {
+        int depth = BYPASS_DEPTH.get();
+        BYPASS_DEPTH.set(depth + 1);
+        try {
+            action.run();
+        } finally {
+            if (depth == 0) BYPASS_DEPTH.remove();
+            else BYPASS_DEPTH.set(depth);
+        }
+    }
+
+    public static <T> T supplyBypassed(Supplier<T> action) {
+        int depth = BYPASS_DEPTH.get();
+        BYPASS_DEPTH.set(depth + 1);
+        try {
+            return action.get();
+        } finally {
+            if (depth == 0) BYPASS_DEPTH.remove();
+            else BYPASS_DEPTH.set(depth);
+        }
+    }
+
+    /** 本模组自身直接设置血量（不被禁疗拦截）。 */
+    public static void setHealthBypassed(LivingEntity target, float health) {
+        runBypassed(() -> target.setHealth(health));
+    }
+
+    /** 本模组自身治疗（不被禁疗拦截）。 */
+    public static void healBypassed(LivingEntity target, float amount) {
+        runBypassed(() -> target.heal(amount));
+    }
+
+    /**
+     * 对目标施加禁疗。
+     *
+     * @param durationSeconds 持续时间（秒）
+     * @param level           等级（记录用）
+     */
+    public static void applyBan(LivingEntity target, double durationSeconds, int level) {
+        if (target == null || durationSeconds <= 0) return;
+        if (!(target.level() instanceof ServerLevel levelRef)) return;
+        try {
+            long durationTicks = Math.max(1L, (long) Math.ceil(durationSeconds * 20.0));
+            long until = levelRef.getGameTime() + durationTicks;
+            CompoundTag tag = target.getPersistentData();
+            tag.putLong(UNTIL_KEY, until);
+            tag.putInt(LEVEL_KEY, Math.max(1, level));
+
+            Diag.Trace trace = Diag.trace("ban_healing", target.getName().getString(), "apply");
+            if (!trace.isNoop()) {
+                trace.step("duration", true, "seconds=" + durationSeconds + " ticks=" + durationTicks)
+                        .step("level", true, "level=" + level)
+                        .commit(Outcome.PASS);
+            }
+        } catch (Throwable ignored) {
+            // 禁疗失败不能影响真伤结算
+        }
+    }
+
+    /** 清除目标的禁疗状态（死亡 / 重生时调用）。 */
+    public static void clearBan(LivingEntity target) {
+        if (target == null) return;
+        CompoundTag tag = target.getPersistentData();
+        if (tag.contains(UNTIL_KEY)) {
+            tag.remove(UNTIL_KEY);
+            tag.remove(LEVEL_KEY);
+        }
+    }
+
+    /** 目标当前是否处于禁疗状态（仅服务端判定；客户端不拦截）。 */
+    public static boolean isBanned(LivingEntity target) {
+        if (target == null) return false;
+        if (!(target.level() instanceof ServerLevel levelRef)) return false;
+        CompoundTag tag = target.getPersistentData();
+        long until = tag.getLong(UNTIL_KEY);
+        if (until <= 0L) return false;
+        if (levelRef.getGameTime() >= until) {
+            tag.remove(UNTIL_KEY);
+            tag.remove(LEVEL_KEY);
+            return false;
+        }
+        return true;
+    }
+
+    public static int getBanLevel(LivingEntity target) {
+        if (target == null) return 0;
+        return target.getPersistentData().getInt(LEVEL_KEY);
+    }
+
+    /**
+     * 拦截判定：把血量上调到 {@code newHealth} 是否应被禁疗挡下。
+     * <p>
+     * 只拦「上调」：扣血、致死写 0 一律放行。
+     */
+    public static boolean shouldBlockHealthGain(LivingEntity target, float newHealth) {
+        if (bypassed()) return false;
+        try {
+            if (newHealth <= target.getHealth() + 1.0E-4f) return false;
+            if (!isBanned(target)) return false;
+            Diag.Trace trace = Diag.trace("ban_healing", target.getName().getString(), "setHealth");
+            if (!trace.isNoop()) {
+                trace.step("banned", true, "level=" + getBanLevel(target))
+                        .step("health_gain", Outcome.DENY,
+                                "hp=" + target.getHealth() + "->" + newHealth)
+                        .commit(Outcome.DENY, "heal_blocked");
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 治疗入口（LivingHealEvent）拦截判定：返回 true 表示这次治疗应被清零。 */
+    public static boolean shouldBlockHeal(LivingEntity target, float amount) {
+        if (bypassed()) return false;
+        try {
+            if (!isBanned(target)) return false;
+            if (amount <= 0 || target.getHealth() >= target.getMaxHealth()) return false;
+            Diag.Trace trace = Diag.trace("ban_healing", target.getName().getString(), "heal");
+            if (!trace.isNoop()) {
+                trace.step("banned", true, "level=" + getBanLevel(target))
+                        .step("heal", Outcome.DENY, "amount=" + amount + " hp=" + target.getHealth())
+                        .commit(Outcome.DENY, "heal_blocked");
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+}

@@ -2,6 +2,9 @@ package com.infinitestats.client;
 
 import com.infinitestats.compat.PinyinSearchBridge;
 import com.infinitestats.network.AchievementInfo;
+import com.infinitestats.network.AchievementPackets.BatchAdvancementPacket;
+import com.infinitestats.network.AchievementPackets.RequestAdvancementsPacket;
+import com.infinitestats.network.AchievementPackets.ToggleAdvancementPacket;
 import com.infinitestats.network.NetworkHandler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -178,7 +181,7 @@ public class AchievementManagerScreen extends PanelScreen {
                 .build());
 
         if (!dataReceived) {
-            NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.RequestAdvancementsPacket());
+            NetworkHandler.CHANNEL.sendToServer(new RequestAdvancementsPacket());
         }
 
         applyFilter();
@@ -950,7 +953,7 @@ public class AchievementManagerScreen extends PanelScreen {
             return;
         }
         NetworkHandler.CHANNEL.sendToServer(
-                new NetworkHandler.BatchAdvancementPacket(new ArrayList<>(selected), false));
+                new BatchAdvancementPacket(new ArrayList<>(selected), false));
     }
 
     private AchievementInfo firstSelected() {
@@ -972,7 +975,7 @@ public class AchievementManagerScreen extends PanelScreen {
         }
         confirmUntil = 0;
         NetworkHandler.CHANNEL.sendToServer(
-                new NetworkHandler.ToggleAdvancementPacket(info.id, !info.completed));
+                new ToggleAdvancementPacket(info.id, !info.completed));
     }
 
     /**
@@ -995,7 +998,7 @@ public class AchievementManagerScreen extends PanelScreen {
 
         confirmUntil = 0;
         NetworkHandler.CHANNEL.sendToServer(
-                new NetworkHandler.BatchAdvancementPacket(new ArrayList<>(selected), grant));
+                new BatchAdvancementPacket(new ArrayList<>(selected), grant));
     }
 
     private boolean isConfirming(boolean grant) {

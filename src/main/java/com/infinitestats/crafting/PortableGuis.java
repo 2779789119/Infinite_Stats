@@ -21,13 +21,19 @@ import net.minecraftforge.network.NetworkHooks;
  *       只是把「必须站在对应方块旁」这条校验去掉了；</li>
  *   <li><b>进阶高级附魔台</b>：不是「复用原版菜单」，而是自选附魔的全新菜单 + 界面
  *       （见 {@link PortableInfuserMenu} 与 {@link PortableInfuser}）——
- *       自选附魔、改已有附魔、经验修复、经验回收、制作附魔书，付款可用经验等级或属性点数。</li>
+ *       自选附魔、改已有附魔、经验修复、经验回收、制作附魔书，付款可用经验等级或属性点数；</li>
+ *   <li><b>装备回收台</b>：同样是自建菜单 + 界面（见 {@link PortableSalvageMenu} 与
+ *       {@link PortableSalvage}）—— 按合成配方把物品拆回材料（钻石甲 → 钻石、铁镐 → 铁锭 + 木棍），
+ *       附魔单独变成附魔书。</li>
  * </ul>
  */
 public final class PortableGuis {
 
     /** 「随身附魔台」属性 id：1 点解锁的开关（是否能用随身进阶高级附魔台）。 */
     public static final String STAT_ENCHANTING = "portable_enchanting";
+
+    /** 「随身回收台」属性 id：1 点解锁的开关（是否能用随身装备回收台）。 */
+    public static final String STAT_SALVAGE = "portable_salvage";
 
     private PortableGuis() {}
 
@@ -57,6 +63,18 @@ public final class PortableGuis {
         NetworkHooks.openScreen(player, new SimpleMenuProvider(
                 (windowId, inv, p) -> new PortableInfuserMenu(windowId, inv),
                 Component.translatable("stat.infinitestats.portable_enchanting")));
+    }
+
+    /**
+     * 为玩家打开随身装备回收台（调用方需先校验属性开关）。
+     * <p>
+     * 与附魔台一样是自建菜单 + 自建界面：回收产出由 {@link PortableSalvage} 在两端按合成配方现算，
+     * 见 {@link PortableSalvageMenu}。
+     */
+    public static void openSalvage(ServerPlayer player) {
+        NetworkHooks.openScreen(player, new SimpleMenuProvider(
+                (windowId, inv, p) -> new PortableSalvageMenu(windowId, inv),
+                Component.translatable("gui.infinitestats.salvage.title")));
     }
 
     /** 为玩家打开随身切石机。 */
@@ -111,6 +129,7 @@ public final class PortableGuis {
         if (toolId == null) return false;
         switch (toolId) {
             case STAT_ENCHANTING -> openEnchanting(player);
+            case STAT_SALVAGE -> openSalvage(player);
             case "portable_stonecutter" -> openStonecutter(player);
             case "portable_loom" -> openLoom(player);
             case "portable_cartography" -> openCartography(player);

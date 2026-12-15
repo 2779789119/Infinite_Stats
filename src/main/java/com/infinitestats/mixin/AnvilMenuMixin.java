@@ -36,8 +36,9 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  * <b>全部注入点都是「可选」的（{@code require = 0}）</b>：AnvilMenu 是大包里的热门改写目标
  * （Apotheosis 的 coremod 会把附魔相关调用整段换掉、其它铁砧模组也在同几个位置插桩），
  * 任何一处锚点被别人挪走都不该让整个游戏起不来 —— 注入失败时 Mixin 只会打印一条警告，
- * 对应功能退化为原版行为，其余部分照常工作。配置层同样把 {@code injectors.defaultRequire}
- * 设成了 0，避免「一处对不上、整个模组加载失败」。
+ * 对应功能退化为原版行为，其余部分照常工作。启动时启用 Mixin verbose 日志后，失配会记录
+ * 具体目标方法与处理器名，可搜索 {@code Infinitestats mixin injection missed} 定位。配置层同样把
+ * {@code injectors.defaultRequire} 设成了 0，避免「一处对不上、整个模组加载失败」。
  */
 @Mixin(AnvilMenu.class)
 public abstract class AnvilMenuMixin {
@@ -59,6 +60,7 @@ public abstract class AnvilMenuMixin {
      */
     @ModifyArg(
             method = "createResult",
+            expect = 1,
             require = 0,
             at = @At(value = "INVOKE",
                     target = "Lnet/minecraft/world/inventory/DataSlot;set(I)V",
@@ -88,6 +90,7 @@ public abstract class AnvilMenuMixin {
      */
     @Redirect(
             method = "createResult",
+            expect = 1,
             require = 0,
             at = @At(value = "INVOKE",
                     target = "Lnet/minecraft/world/inventory/DataSlot;get()I",
@@ -115,6 +118,7 @@ public abstract class AnvilMenuMixin {
      */
     @Redirect(
             method = "createResult",
+            expect = 1,
             require = 0,
             at = @At(value = "INVOKE",
                     target = "Lnet/minecraft/world/item/enchantment/Enchantment;getMaxLevel()I",
@@ -149,6 +153,7 @@ public abstract class AnvilMenuMixin {
      */
     @Redirect(
             method = "createResult",
+            expect = 1,
             require = 0,
             at = @At(value = "INVOKE",
                     target = "Ldev/shadowsoffire/apotheosis/ench/asm/EnchHooks;getMaxLevel(Lnet/minecraft/world/item/enchantment/Enchantment;)I",

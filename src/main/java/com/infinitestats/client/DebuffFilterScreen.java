@@ -238,6 +238,9 @@ public class DebuffFilterScreen extends PanelScreen {
         searchBox.setResponder(v -> { searchText = v; applyFilters(); });
         searchBox.setFocused(true);
         addRenderableWidget(searchBox);
+        // 还要把 Screen 层面的焦点也指过来：只调控件自己的 setFocused 时，
+        // 键盘事件发给的是 Screen 的 focused 字段（还是 null），必须先点一下输入框才能打字。
+        setFocused(searchBox);
 
         modeButton = Button.builder(modeLabel(), b -> toggleMode())
                 .bounds(leftPos + GUI_W - EditorUi.GAP - MODE_BTN_W, topPos + 4, MODE_BTN_W, 16)

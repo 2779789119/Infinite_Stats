@@ -11,6 +11,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraftforge.registries.ForgeRegistries;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -58,7 +60,7 @@ public final class ItemEditUtil {
 
     public static ListTag readAttributes(ItemStack stack) {
         CompoundTag tag = stack.getTag();
-        if (tag != null && tag.contains("AttributeModifiers", Tag.TAG_LIST)) {
+        if (CompoundTagUtils.containsList(tag, "AttributeModifiers")) {
             return tag.getList("AttributeModifiers", Tag.TAG_COMPOUND).copy();
         }
         ListTag result = new ListTag();
@@ -182,6 +184,110 @@ public final class ItemEditUtil {
         return result;
     }
 
+    /**
+     * 读取饰品<b>天生自带</b>的属性修饰符（{@code ICurioItem#getAttributeModifiers}）。
+     * <p>
+     * 和 {@link #readInjectedAttributes} 是同一类东西：物品 NBT 里没有，工具提示上却看得到 ——
+     * 铁魔法的魔导书就是典型（{@code +10% 末影法术强度} / {@code +200 最大法力值} 由
+     * {@code SimpleAttributeSpellBook} 自己返回，装进 Curios 的 spellbook 槽位才生效）。
+     * 列出来方便查看与编辑；没被编辑过的条目标了 {@code external}，不会写回 NBT。
+     * <p>
+     * 纯反射：Curios 未加载、物品不是饰品、或某家模组在 {@code wearer == null} 时抛错，
+     * 都只跳过对应槽位，编辑器照常打开。
+     *
+     * @param slotTypes      Curios 已注册槽位类型（空表时直接返回空）
+     * @param baseAttributes 物品 NBT 里已有的原版属性（用于判重）
+     * @param baseCurio     物品 NBT 里已有的饰品属性（用于判重）
+     */
+    public static ListTag readDeclaredCurioAttributes(ItemStack stack, Set<String> slotTypes,
+                                                      ListTag baseAttributes, ListTag baseCurio) {
+        if (stack.isEmpty() || slotTypes == null || slotTypes.isEmpty()) return new ListTag();
+
+        Class<?> curioItemClass;
+        try {
+            curioItemClass = Class.forName("top.theillusivec4.curios.api.type.capability.ICurioItem");
+        } catch (Throwable notLoaded) {
+            return new ListTag();
+        }
+        // 非饰品物品（剑、方块……）不会有这层属性；Curios 也不会处理它们
+        if (!curioItemClass.isInstance(stack.getItem())) return new ListTag();
+
+        Set<String> known = new HashSet<>();
+        addAttributeKeys(known, baseAttributes);
+        addAttributeKeys(known, baseCurio);
+
+        Map<String, CompoundTag> found = new LinkedHashMap<>();
+        Map<String, Set<String>> usedSlots = new LinkedHashMap<>();
+        try {
+            Class<?> contextClass = Class.forName("top.theillusivec4.curios.api.SlotContext");
+            Constructor<?> contextCtor = contextClass.getConstructor(String.class,
+                    net.minecraft.world.entity.LivingEntity.class, int.class, boolean.class, boolean.class);
+            Method getModifiers = curioItemClass.getMethod("getAttributeModifiers",
+                    contextClass, UUID.class, ItemStack.class);
+            ResourceLocation itemKey = ForgeRegistries.ITEMS.getKey(stack.getItem());
+
+            for (String type : slotTypes) {
+                try {
+                    // wearer 传 null：这里只读「物品自己声明了什么」，不依赖某个实际佩戴者
+                    Object context = contextCtor.newInstance(type, null, 0, false, true);
+                    UUID uuid = UUID.nameUUIDFromBytes(
+                            ("infinitestats:curio|" + type + '|' + itemKey).getBytes(StandardCharsets.UTF_8));
+                    Object multimap = getModifiers.invoke(stack.getItem(), context, uuid, stack);
+                    if (multimap == null) continue;
+                    Object rawEntries = multimap.getClass().getMethod("entries").invoke(multimap);
+                    if (!(rawEntries instanceof Iterable<?> entries)) continue;
+
+                    for (Object element : entries) {
+                        if (!(element instanceof Map.Entry<?, ?> entry)) continue;
+                        if (!(entry.getKey() instanceof Attribute attribute)
+                                || !(entry.getValue() instanceof AttributeModifier modifier)) continue;
+                        ResourceLocation attributeId = ForgeRegistries.ATTRIBUTES.getKey(attribute);
+                        if (attributeId == null) continue;
+
+                        CompoundTag saved = modifier.save();
+                        int operation = saved.getInt("Operation");
+                        double amount = saved.getDouble("Amount");
+                        // 与 NBT 里已有的同属性 / 同操作 / 同数值不重复显示（槽位不参与判重）
+                        String key = attributeKey(attributeId.toString(), operation, amount, "");
+                        if (known.contains(key)) continue;
+
+                        found.computeIfAbsent(key, k -> {
+                            saved.putString("AttributeName", attributeId.toString());
+                            saved.putString("Name", "infinitestats.editor");
+                            return saved;
+                        });
+                        usedSlots.computeIfAbsent(key, k -> new HashSet<>()).add(type);
+                    }
+                } catch (Throwable ignored) {
+                    // 单个槽位读取失败不影响其它槽位
+                }
+            }
+        } catch (Throwable ignored) {
+            return new ListTag();
+        }
+
+        ListTag result = new ListTag();
+        for (Map.Entry<String, CompoundTag> entry : found.entrySet()) {
+            Set<String> used = usedSlots.get(entry.getKey());
+            if (used == null || used.isEmpty()) continue;
+            // 所有槽位都给的就是「饰品」，否则只在该槽位生效
+            entry.getValue().putString("Slot", used.size() >= slotTypes.size()
+                    ? CURIO_SLOT : CURIO_PREFIX + used.iterator().next());
+            result.add(entry.getValue());
+        }
+        return result;
+    }
+
+    /** 把一组属性条目的「属性|操作|数值」收进集合，用于判重。 */
+    private static void addAttributeKeys(Set<String> out, ListTag list) {
+        if (list == null) return;
+        for (int i = 0; i < list.size(); i++) {
+            CompoundTag entry = list.getCompound(i);
+            out.add(attributeKey(entry.getString("AttributeName"),
+                    entry.getInt("Operation"), entry.getDouble("Amount"), ""));
+        }
+    }
+
     /** 把编辑器里的一条饰品属性展开成 Curios 认识的 NBT 条目（每条一个具体槽位类型）。 */
     public static ListTag curioSaveEntries(CompoundTag original, int operation, double amount, String slot,
                                            Set<String> slotTypes) {
@@ -290,8 +396,8 @@ public final class ItemEditUtil {
     /** {@code display.color}（染料颜色，RGB）；没有时返回 null。 */
     public static Integer dyeColor(ItemStack stack) {
         CompoundTag tag = stack.getTag();
-        if (tag == null || !tag.contains("display", Tag.TAG_COMPOUND)) return null;
-        CompoundTag display = tag.getCompound("display");
+        CompoundTag display = CompoundTagUtils.getCompoundOrNull(tag, "display");
+        if (display == null) return null;
         return display.contains(KEY_DYE_COLOR, Tag.TAG_ANY_NUMERIC) ? display.getInt(KEY_DYE_COLOR) : null;
     }
 

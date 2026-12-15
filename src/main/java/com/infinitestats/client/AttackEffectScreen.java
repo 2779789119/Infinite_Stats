@@ -27,7 +27,11 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 「攻击附带效果」界面：勾选攻击命中时要施加的药水效果，并设置施加对象、持续时长与等级。
+ * 「攻击附带效果」界面：勾选攻击命中时要施加的药水效果。
+ * <p>
+ * 名单分成<b>两张独立的表</b>：一张作用于自己，一张作用于被攻击的生物。
+ * 界面上同一时刻只显示其中一张，点「对象」按钮在两张表之间切换；
+ * 两侧各自勾选、互不覆盖，持续时长与等级也各自独立。
  * <p>
  * 与「效果过滤」界面同源（{@link EditorUi} 风格 + 自建虚拟列表），区别在于这里只认
  * <b>具体效果 ID</b>：一次命中就施加整模组的全部效果没有意义，所以不提供通配 / 标签写法。
@@ -98,6 +102,28 @@ public class AttackEffectScreen extends PanelScreen {
         }
     }
 
+    /** 「对象」按钮切换的两张表：作用自身 / 作用被攻击的目标。 */
+    private enum Side {
+        SELF("target_self", EditorUi.ACCENT),
+        TARGET("target_target", EditorUi.DANGER);
+
+        final String labelKey;
+        final int color;
+
+        Side(String labelKey, int color) {
+            this.labelKey = labelKey;
+            this.color = color;
+        }
+
+        String key() {
+            return "screen.infinitestats.attack_effect." + labelKey;
+        }
+
+        Side next() {
+            return this == SELF ? TARGET : SELF;
+        }
+    }
+
     // ======================== 状态 ========================
 
     private int scrollOffset, maxScroll;
@@ -110,10 +136,19 @@ public class AttackEffectScreen extends PanelScreen {
     private String searchText = "";
     private CatFilter categoryFilter = CatFilter.ALL;
 
-    private final Set<String> selected = new HashSet<>();
-    private boolean applyToSelf;
-    private int duration = PlayerStats.DEFAULT_ATTACK_EFFECT_DURATION;
-    private int amplifier;
+    /** 作用于自身的表。 */
+    private final Set<String> selfSelected = new HashSet<>();
+    /** 作用于被攻击目标的表。 */
+    private final Set<String> targetSelected = new HashSet<>();
+    /** 当前正在查看 / 编辑的那张表。 */
+    private Side side = Side.TARGET;
+
+    /** 两张表各自的持续时长（tick），下标 = {@link Side#ordinal()}。 */
+    private final int[] durations = {
+            PlayerStats.DEFAULT_ATTACK_EFFECT_DURATION,
+            PlayerStats.DEFAULT_ATTACK_EFFECT_DURATION};
+    /** 两张表各自的等级（0 = I）。 */
+    private final int[] amplifiers = {0, 0};
 
     private final List<MobEffect> allEffects = new ArrayList<>();
     private final List<MobEffect> displayed = new ArrayList<>();
@@ -148,19 +183,20 @@ public class AttackEffectScreen extends PanelScreen {
         searchBox.setResponder(v -> { searchText = v; applyFilters(); });
         searchBox.setFocused(true);
         addRenderableWidget(searchBox);
+        // 同步 Screen 层面的焦点，打开界面就能直接打字（否则要先点一下输入框）
+        setFocused(searchBox);
 
         targetButton = Button.builder(targetLabel(), b -> {
-                    applyToSelf = !applyToSelf;
-                    targetButton.setMessage(targetLabel());
+                    side = side.next();
+                    refreshOptionLabels();
                     playClick();
-                    pushUpdate();
                 })
                 .bounds(leftPos + EditorUi.GAP, topPos + OPTION_Y, TARGET_BTN_W, OPTION_H)
                 .build();
         addRenderableWidget(targetButton);
 
         durationButton = Button.builder(durationLabel(), b -> {
-                    duration = nextDuration(duration);
+                    durations[side.ordinal()] = nextDuration(durations[side.ordinal()]);
                     durationButton.setMessage(durationLabel());
                     playClick();
                     pushUpdate();
@@ -171,7 +207,8 @@ public class AttackEffectScreen extends PanelScreen {
         addRenderableWidget(durationButton);
 
         amplifierButton = Button.builder(amplifierLabel(), b -> {
-                    amplifier = (amplifier + 1) % (PlayerStats.MAX_ATTACK_EFFECT_AMPLIFIER + 1);
+                    int i = side.ordinal();
+                    amplifiers[i] = (amplifiers[i] + 1) % (PlayerStats.MAX_ATTACK_EFFECT_AMPLIFIER + 1);
                     amplifierButton.setMessage(amplifierLabel());
                     playClick();
                     pushUpdate();
@@ -183,7 +220,7 @@ public class AttackEffectScreen extends PanelScreen {
 
         addRenderableWidget(Button.builder(
                         Component.translatable("screen.infinitestats.attack_effect.clear"),
-                        b -> clearAll())
+                        b -> clearTable())
                 .bounds(leftPos + EditorUi.GAP, topPos + FOOTER_Y, 70, FOOTER_H).build());
         addRenderableWidget(Button.builder(
                         Component.translatable("screen.infinitestats.attack_effect.select_all"),
@@ -213,11 +250,14 @@ public class AttackEffectScreen extends PanelScreen {
         var player = Minecraft.getInstance().player;
         if (player == null) return;
         player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
-            selected.clear();
-            selected.addAll(stats.getAttackEffects());
-            applyToSelf = stats.isAttackEffectsSelf();
-            duration = stats.getAttackEffectDuration();
-            amplifier = stats.getAttackEffectAmplifier();
+            selfSelected.clear();
+            selfSelected.addAll(stats.getAttackEffectsSelf());
+            targetSelected.clear();
+            targetSelected.addAll(stats.getAttackEffectsTarget());
+            durations[Side.SELF.ordinal()] = stats.getAttackEffectDuration(true);
+            durations[Side.TARGET.ordinal()] = stats.getAttackEffectDuration(false);
+            amplifiers[Side.SELF.ordinal()] = stats.getAttackEffectAmplifier(true);
+            amplifiers[Side.TARGET.ordinal()] = stats.getAttackEffectAmplifier(false);
         });
     }
 
@@ -264,6 +304,16 @@ public class AttackEffectScreen extends PanelScreen {
         scrollOffset = clamp(scrollOffset, 0, maxScroll);
     }
 
+    // ======================== 当前表 ========================
+
+    private Set<String> selectedSet() {
+        return side == Side.SELF ? selfSelected : targetSelected;
+    }
+
+    private int selectedCount(Side which) {
+        return (which == Side.SELF ? selfSelected : targetSelected).size();
+    }
+
     // ======================== 选项换算 ========================
 
     private static int nextDuration(int current) {
@@ -275,22 +325,28 @@ public class AttackEffectScreen extends PanelScreen {
 
     private Component targetLabel() {
         return Component.translatable("screen.infinitestats.attack_effect.target_label",
-                Component.translatable(applyToSelf
-                        ? "screen.infinitestats.attack_effect.target_self"
-                        : "screen.infinitestats.attack_effect.target_target"));
+                Component.translatable(side.key()).append(" (" + selectedCount(side) + ")"));
     }
 
     private Component durationLabel() {
+        int value = durations[side.ordinal()];
         return Component.translatable("screen.infinitestats.attack_effect.duration_label",
-                duration == MobEffectInstance.INFINITE_DURATION
+                value == MobEffectInstance.INFINITE_DURATION
                         ? Component.translatable("screen.infinitestats.attack_effect.duration_infinite")
                         : Component.translatable("screen.infinitestats.attack_effect.duration_seconds",
-                                Math.max(1, duration / 20)));
+                                Math.max(1, value / 20)));
     }
 
     private Component amplifierLabel() {
         return Component.translatable("screen.infinitestats.attack_effect.amplifier_label",
-                amplifierRoman(amplifier));
+                amplifierRoman(amplifiers[side.ordinal()]));
+    }
+
+    /** 切换表 / 勾选数量变化后，三个按钮的文案一起刷新。 */
+    private void refreshOptionLabels() {
+        targetButton.setMessage(targetLabel());
+        durationButton.setMessage(durationLabel());
+        amplifierButton.setMessage(amplifierLabel());
     }
 
     private static String amplifierRoman(int amplifier) {
@@ -305,38 +361,48 @@ public class AttackEffectScreen extends PanelScreen {
         ResourceLocation rl = ForgeRegistries.MOB_EFFECTS.getKey(effect);
         if (rl == null) return;
         String id = rl.toString();
+        Set<String> selected = selectedSet();
         if (!selected.remove(id)) selected.add(id);
         playClick();
         pushUpdate();
+        refreshOptionLabels();
     }
 
-    private void clearAll() {
-        selected.clear();
+    /** 只清空当前这张表，另一张不受影响。 */
+    private void clearTable() {
+        selectedSet().clear();
         playClick();
         pushUpdate();
+        refreshOptionLabels();
     }
 
-    /** 把当前筛选结果全部勾选（例如先筛「负面」再点全选）。 */
+    /** 把当前筛选结果全部加入当前这张表（另一张不动）。 */
     private void selectAllShown() {
+        Set<String> selected = selectedSet();
         for (MobEffect effect : displayed) {
             ResourceLocation rl = ForgeRegistries.MOB_EFFECTS.getKey(effect);
             if (rl != null) selected.add(rl.toString());
         }
         playClick();
         pushUpdate();
+        refreshOptionLabels();
     }
 
     private void pushUpdate() {
         NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.UpdateAttackEffectsPacket(
-                new HashSet<>(selected), applyToSelf, duration, amplifier));
+                new HashSet<>(selfSelected), new HashSet<>(targetSelected),
+                durations[Side.SELF.ordinal()], amplifiers[Side.SELF.ordinal()],
+                durations[Side.TARGET.ordinal()], amplifiers[Side.TARGET.ordinal()]));
 
         var player = Minecraft.getInstance().player;
         if (player != null) {
             player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
-                stats.setAttackEffects(new HashSet<>(selected));
-                stats.setAttackEffectsSelf(applyToSelf);
-                stats.setAttackEffectDuration(duration);
-                stats.setAttackEffectAmplifier(amplifier);
+                stats.setAttackEffectsSelf(new HashSet<>(selfSelected));
+                stats.setAttackEffectsTarget(new HashSet<>(targetSelected));
+                stats.setAttackEffectDuration(true, durations[Side.SELF.ordinal()]);
+                stats.setAttackEffectAmplifier(true, amplifiers[Side.SELF.ordinal()]);
+                stats.setAttackEffectDuration(false, durations[Side.TARGET.ordinal()]);
+                stats.setAttackEffectAmplifier(false, amplifiers[Side.TARGET.ordinal()]);
             });
         }
     }
@@ -363,7 +429,7 @@ public class AttackEffectScreen extends PanelScreen {
         EditorUi.dividerH(g, leftPos + 4, topPos + FOOTER_Y - 6, GUI_W - 8);
 
         String stat = Component.translatable("screen.infinitestats.attack_effect.stat",
-                selected.size()).getString();
+                selectedCount(Side.SELF), selectedCount(Side.TARGET)).getString();
         g.drawString(font, stat, leftPos + 156, topPos + FOOTER_Y + 6, EditorUi.SECONDARY);
     }
 
@@ -408,6 +474,7 @@ public class AttackEffectScreen extends PanelScreen {
         int x = leftPos + EditorUi.GAP;
         int w = GUI_W - EditorUi.GAP * 2 - EditorUi.SCROLL_W - 2;
         int ly = topPos + LIST_Y;
+        Set<String> selected = selectedSet();
 
         hoveredIndex = -1;
 
@@ -471,7 +538,10 @@ public class AttackEffectScreen extends PanelScreen {
         ResourceLocation rl = ForgeRegistries.MOB_EFFECTS.getKey(effect);
         if (rl == null) return;
 
-        boolean picked = selected.contains(rl.toString());
+        String id = rl.toString();
+        boolean toSelf = selfSelected.contains(id);
+        boolean toTarget = targetSelected.contains(id);
+
         List<String> lines = new ArrayList<>();
         lines.add("§f§l" + effect.getDisplayName().getString());
 
@@ -496,10 +566,12 @@ public class AttackEffectScreen extends PanelScreen {
             }
         }
 
-        lines.add(picked
-                ? Component.translatable("screen.infinitestats.attack_effect.tooltip_picked").getString()
-                : Component.translatable("screen.infinitestats.attack_effect.tooltip_unpicked").getString());
-        lines.add("§8" + rl);
+        lines.add("");
+        lines.add((toTarget ? "§a✔ " : "§7✘ ") + Component.translatable(
+                "screen.infinitestats.attack_effect.target_target").getString());
+        lines.add((toSelf ? "§a✔ " : "§7✘ ") + Component.translatable(
+                "screen.infinitestats.attack_effect.target_self").getString());
+        lines.add("§8" + id);
         lines.add("§8" + Component.translatable("screen.infinitestats.debuff_filter.tooltip_click").getString());
         queueTooltip(g, mx, my, lines, colorOf(effect));
     }
@@ -511,16 +583,20 @@ public class AttackEffectScreen extends PanelScreen {
                     "§f§l" + targetLabel().getString(),
                     "§7" + Component.translatable("screen.infinitestats.attack_effect.hint_target").getString(),
                     "§8" + Component.translatable("screen.infinitestats.attack_effect.hint_cycle").getString()),
-                    EditorUi.INFO);
+                    side.color);
         } else if (hover(durationButton, mx, my)) {
             queueTooltip(g, mx, my, List.of(
                     "§f§l" + durationLabel().getString(),
+                    "§7" + Component.translatable("screen.infinitestats.attack_effect.target_label",
+                            Component.translatable(side.key())).getString(),
                     "§7" + Component.translatable("screen.infinitestats.attack_effect.hint_duration").getString(),
                     "§8" + Component.translatable("screen.infinitestats.attack_effect.hint_cycle").getString()),
                     EditorUi.GOLD);
         } else if (hover(amplifierButton, mx, my)) {
             queueTooltip(g, mx, my, List.of(
                     "§f§l" + amplifierLabel().getString(),
+                    "§7" + Component.translatable("screen.infinitestats.attack_effect.target_label",
+                            Component.translatable(side.key())).getString(),
                     "§7" + Component.translatable("screen.infinitestats.attack_effect.hint_amplifier").getString(),
                     "§8" + Component.translatable("screen.infinitestats.attack_effect.hint_cycle").getString()),
                     DebuffFilterScreen.COLOR_BENEFICIAL);

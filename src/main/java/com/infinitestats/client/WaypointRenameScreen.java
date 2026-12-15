@@ -57,6 +57,8 @@ public class WaypointRenameScreen extends PanelScreen {
         nameField.setFocused(true);
         nameField.setResponder(s -> error = null);
         addRenderableWidget(nameField);
+        // 同步 Screen 层面的焦点，打开即改名（否则要先点一下输入框）
+        setFocused(nameField);
 
         Button confirm = Button.builder(Component.translatable("button.infinitestats.wp_confirm"),
                 b -> confirm()).bounds(leftPos + 20, topPos + 64, (GUI_W - 50) / 2, 20).build();

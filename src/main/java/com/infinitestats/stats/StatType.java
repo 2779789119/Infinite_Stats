@@ -808,8 +808,8 @@ public final class StatType {
 
             create("attack_effect").category(StatCategory.ATTACK)
                 .toggle()
-                .description("攻击命中时对目标（或自己）施加勾选好的药水效果。"
-                        + "持续时长 / 等级 / 施加对象与效果名单都在「攻击效果」界面配置")
+                .description("攻击命中时按「作用于自身」「作用于怪物」两张表分别施加勾选好的药水效果。"
+                        + "持续时长 / 等级 / 两张表的效果名单都在「攻击效果」界面配置")
                 .build(),
 
             create("max_health").category(StatCategory.DEFENSE)
@@ -854,6 +854,11 @@ public final class StatType {
             create("dodge_chance").category(StatCategory.DEFENSE)
                 .percentage()
                 .perPointValue(0.008f)
+                .build(),
+
+            create("invuln_duration").category(StatCategory.DEFENSE)
+                .perPointValue(1.0f)
+                .description("延长受击后的无敌帧：每点 +1 tick，最多延长 10 秒")
                 .build(),
 
             create("absorption_shield").category(StatCategory.DEFENSE)
@@ -1213,6 +1218,16 @@ public final class StatType {
                 .description("开启后可随时打开酿造台（自带无限燃料、不需要烈焰粉；属性面板「随身工具」入口或 /infstats brewing）")
                 .build(),
 
+            create("portable_salvage").category(StatCategory.UTILITY)
+                .toggle()
+                .maxLevel(1)
+                .description("开启后可随时打开装备回收台（属性面板「随身工具」入口）：按物品配方把物品拆回材料，"
+                        + "工作台、锻造台、切石机、熔炉以及模组机器的标准配方都会查，"
+                        + "例如钻石甲 → 钻石、铁镐 → 铁锭 + 木棍；同一件物品有多条配方时会全部列出，"
+                        + "可用 < > 或滚轮切换按哪条拆。产出就是这条配方用的原料（一次产多件的配方按单件摊分），"
+                        + "附魔会单独变成附魔书（等级不变）；整件物品会被消耗、耐久不返还，材料与附魔书直接进背包")
+                .build(),
+
             create("weather_control").category(StatCategory.UTILITY)
                 .toggle()
                 .maxLevel(1)
@@ -1499,7 +1514,7 @@ public final class StatType {
     private static final Set<String> PORTABLE_TOOL_IDS = Set.of(
             "portable_crafting", "portable_furnace", "portable_anvil", "portable_ender_chest",
             "portable_smithing", "portable_enchanting", "portable_stonecutter", "portable_loom",
-            "portable_cartography", "portable_grindstone", "portable_brewing");
+            "portable_cartography", "portable_grindstone", "portable_brewing", "portable_salvage");
 
     /** 是否为随身工具属性（统一在「随身工具」面板里开关，属性面板默认不列出）。 */
     public boolean isPortableTool() {

@@ -148,6 +148,9 @@ public final class ItemBag {
         for (Entry e : list) {
             if (ItemStack.isSameItemSameTags(e.proto, template)) return e.count;
         }
+        for (Entry e : list) {
+            if (sameItemAndTag(e.proto, template)) return e.count;
+        }
         return 0L;
     }
 
@@ -165,25 +168,55 @@ public final class ItemBag {
         List<Entry> list = buckets.get(id);
         if (list == null) return ItemStack.EMPTY;
 
+        // 先按原版口径匹配（含 capabilities）。
         for (int i = 0; i < list.size(); i++) {
             Entry e = list.get(i);
             if (!ItemStack.isSameItemSameTags(e.proto, template)) continue;
-
-            long taken = Math.min(want, e.count);
-            if (taken <= 0) return ItemStack.EMPTY;
-            e.count -= taken;
-            e.modifiedAt = nextStamp();
-            totalCount -= taken;
-            if (e.count <= 0) {
-                list.remove(i);
-                kindCount--;
-                if (list.isEmpty()) buckets.remove(id);
-            }
-            ItemStack out = e.proto.copy();
-            out.setCount((int) Math.min(taken, Integer.MAX_VALUE));
-            return out;
+            return take(list, i, id, want);
+        }
+        // 饰品类物品的 stack 可能带运行时 capability，而同步包走 Forge 的 share tag，
+        // 客户端回传的模板没有它。isSameItemSameTags 会连 capabilities 一起比，
+        // 于是玩家看到的就是「点了取不出来」。退一步只比物品与 NBT。
+        for (int i = 0; i < list.size(); i++) {
+            Entry e = list.get(i);
+            if (!sameItemAndTag(e.proto, template)) continue;
+            return take(list, i, id, want);
         }
         return ItemStack.EMPTY;
+    }
+
+    /**
+     * 同一种物品只有一条记录时按 id 取出（最后兜底：share tag 也可能改写 NBT）。
+     * 有多条时不做猜测，避免取错玩家真正想要的那条。
+     */
+    public ItemStack extractOnly(ItemStack template, long want) {
+        if (template == null || template.isEmpty() || want <= 0) return ItemStack.EMPTY;
+        ResourceLocation id = BuiltInRegistries.ITEM.getKey(template.getItem());
+        if (id == null) return ItemStack.EMPTY;
+        List<Entry> list = buckets.get(id);
+        if (list == null || list.size() != 1) return ItemStack.EMPTY;
+        return take(list, 0, id, want);
+    }
+
+    private ItemStack take(List<Entry> list, int index, ResourceLocation id, long want) {
+        Entry e = list.get(index);
+        long taken = Math.min(want, e.count);
+        if (taken <= 0) return ItemStack.EMPTY;
+        e.count -= taken;
+        e.modifiedAt = nextStamp();
+        totalCount -= taken;
+        if (e.count <= 0) {
+            list.remove(index);
+            kindCount--;
+            if (list.isEmpty()) buckets.remove(id);
+        }
+        ItemStack out = e.proto.copy();
+        out.setCount((int) Math.min(taken, Integer.MAX_VALUE));
+        return out;
+    }
+
+    private static boolean sameItemAndTag(ItemStack a, ItemStack b) {
+        return a.getItem() == b.getItem() && java.util.Objects.equals(a.getTag(), b.getTag());
     }
 
     /**

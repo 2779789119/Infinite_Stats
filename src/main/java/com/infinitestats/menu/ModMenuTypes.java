@@ -4,6 +4,7 @@ import com.infinitestats.InfiniteStats;
 import com.infinitestats.crafting.PortableAnvilMenu;
 import com.infinitestats.crafting.PortableCraftingMenu;
 import com.infinitestats.crafting.PortableInfuserMenu;
+import com.infinitestats.crafting.PortableSalvageMenu;
 import com.infinitestats.furnace.FurnaceFuelBufferMenu;
 import com.infinitestats.furnace.FurnaceOrePriorityMenu;
 import com.infinitestats.furnace.FurnaceProductBufferMenu;
@@ -55,6 +56,14 @@ public final class ModMenuTypes {
     public static final RegistryObject<MenuType<PortableInfuserMenu>> PORTABLE_ENCHANTING_MENU =
             MENU_TYPES.register("portable_enchanting_menu", () -> IForgeMenuType.create(
                     (windowId, inv, data) -> new PortableInfuserMenu(windowId, inv)));
+
+    /**
+     * 随身「装备回收台」菜单（{@link PortableSalvageMenu}）：双端同一个类，
+     * 客户端界面 {@code PortableSalvageScreen} 与该泛型一致。
+     */
+    public static final RegistryObject<MenuType<PortableSalvageMenu>> PORTABLE_SALVAGE_MENU =
+            MENU_TYPES.register("portable_salvage_menu", () -> IForgeMenuType.create(
+                    (windowId, inv, data) -> new PortableSalvageMenu(windowId, inv)));
 
     /**
      * 「无尽背包」界面下方 36 格物品栏的容器菜单（{@link ItemBagMenu}）。

@@ -2,6 +2,7 @@ package com.infinitestats.compat;
 
 import com.infinitestats.compat.NetworkHandle;
 import com.infinitestats.stats.PlayerStats;
+import com.infinitestats.stats.PlayerStatsProvider;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.CraftingContainer;
 import net.minecraft.world.item.ItemStack;
@@ -58,6 +59,11 @@ public final class GridRefill {
     public static boolean refill(Player player, CraftingContainer craftSlots, ItemStack[] before) {
         if (player == null || player.level().isClientSide()) return false;
         if (craftSlots == null || before == null || before.length == 0) return false;
+        // 玩家在无尽背包界面关掉了「补料」：材料照常消耗，不再从存储网络补回
+        boolean autoRefill = player.getCapability(PlayerStatsProvider.PLAYER_STATS)
+                .map(PlayerStats::isGridAutoRefillEnabled)
+                .orElse(true);
+        if (!autoRefill) return false;
 
         List<NetworkHandle> nets = NetworkIO.getNetworks(player, PlayerStats.SCOPE_CRAFTING);
         if (nets.isEmpty()) return false;

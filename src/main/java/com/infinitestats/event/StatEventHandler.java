@@ -17,6 +17,8 @@ import com.infinitestats.stats.PlayerStats;
 import com.infinitestats.stats.PlayerStatsProvider;
 import com.infinitestats.stats.StatType;
 import com.infinitestats.util.EntityPanelWand;
+import com.infinitestats.util.diag.Diag;
+import com.infinitestats.util.diag.Outcome;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
@@ -75,6 +77,7 @@ import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.entity.living.LivingExperienceDropEvent;
 import net.minecraftforge.event.entity.living.LivingAttackEvent;
+import net.minecraftforge.event.entity.living.LivingHealEvent;
 import net.minecraftforge.event.entity.player.ArrowLooseEvent;
 import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.event.entity.player.PlayerContainerEvent;
@@ -216,6 +219,39 @@ public final class StatEventHandler {
                 addXpAndSync(killer, stats, xp);
             });
         }
+    }
+
+    /**
+     * 死亡事件的「反取消」兜底（LOWEST 阶段，且接收已被取消的事件）。
+     * <p>
+     * 为什么还需要这一层：{@link #onLivingDeath} 在 HIGHEST 把事件取消掉之后，它<b>不是终点</b> ——
+     * 更低优先级的监听器（别的模组的「必死」「死亡惩罚」「强制处决」逻辑）仍然可以把事件重新放行，
+     * 而本模组没有任何机会知道。以前只能等 tick 末的零血兜底把玩家拉回来，中间这一 tick 客户端
+     * 的死亡界面可能已经弹出来，表现出来就是「开了无敌还是死了一次」。
+     * <p>
+     * 这里在事件链最末尾再检查一次：只要玩家处于「本来就不该死」的状态（无敌开关 / 复活无敌窗口），
+     * 就强制保持取消并把血量补回死亡前快照。{@code receiveCanceled = true} 是必须的 ——
+     * 否则事件被别人取消后这个监听器根本不会被调用。
+     * <p>
+     * 刻意只覆盖<b>无冷却、无消耗</b>的免死来源：自动复活有冷却，放进这里等于无限复活。
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
+    public static void onLivingDeathFinal(LivingDeathEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
+            if (!DefenseHandler.isDeathProtected(player, stats)) return;
+            // 先把「不许放行」这个结论钉死：HIGHEST 可能已经取消过，也可能被别人放行了
+            event.setCanceled(true);
+            // 血量已经 > 0 说明上一层已经恢复了（自动复活 / 致死格挡），不要覆盖它的结果
+            if (player.getHealth() > 0.0F) return;
+            float restore = stats.getLastKnownHealth();
+            if (!(restore > 0) || !Float.isFinite(restore)) restore = 1.0f;
+            com.infinitestats.handler.BanHealingHandler.setHealthBypassed(player,
+                    Math.min(player.getMaxHealth(), Math.max(1.0f, restore)));
+            player.deathTime = 0;
+            player.fallDistance = 0;
+            stats.clearDeathStarted();
+        });
     }
 
     // ========== 原版经验加成 ==========
@@ -641,7 +677,10 @@ public final class StatEventHandler {
         // 后面的 LivingHurt / LivingDamage 根本不会发生。这样「我方拦截」与第三方在伤害事件上
         // 的取消就彻底分开了：伤害事件里的取消一定是别人干的（见 onLivingHurt）。
         if (target instanceof ServerPlayer victim) {
-            if (denyHitOnPlayer(victim, event.getSource())) {
+            // 标记本 tick 走过标准伤害事件链（供 DefenseHandler.reconcileHealthBypass 判断）
+            victim.getCapability(PlayerStatsProvider.PLAYER_STATS)
+                    .ifPresent(stats -> stats.markDamageEventTick(victim.tickCount));
+            if (denyHitOnPlayer(victim, event.getSource(), event.getAmount())) {
                 event.setCanceled(true);
             }
             return;
@@ -668,9 +707,11 @@ public final class StatEventHandler {
      * 「本模组的防御必须能挡住本模组的真伤」是明确口径，别家模组的防御则完全拦不到真伤
      * （真伤是直接扣血，根本不经过它们的结算）。
      */
-    private static boolean denyHitOnPlayer(ServerPlayer player, DamageSource source) {
+    private static boolean denyHitOnPlayer(ServerPlayer player, DamageSource source, float incomingAmount) {
         PlayerStats stats = player.getCapability(PlayerStatsProvider.PLAYER_STATS).orElse(null);
         if (stats == null) return false;
+        Diag.Trace trace = Diag.trace("defense.chain", player.getName().getString(),
+                "LivingAttackEvent", player.tickCount);
 
         // 掉出世界：必须放在无敌判断之前。无敌只免伤，人不传送回来会一直在虚空里下坠，
         // 等无敌窗口结束就再也救不回来了。
@@ -680,17 +721,32 @@ public final class StatEventHandler {
                     true
             );
             NetworkHandler.syncToClient(player);
+            trace.step("void_escape", Outcome.DENY, "pulled_back").commit(Outcome.DENY, "void_escape");
             return true;
         }
+        trace.step("void_escape", true, "");
 
         // 复活无敌窗口：免疫一切伤害（防止复活瞬间原地再死）
-        if (DefenseHandler.isReviveInvulnerable(player, stats)) return true;
+        if (DefenseHandler.isReviveInvulnerable(player, stats)) {
+            trace.step("revive_invulnerable", Outcome.DENY, "window_active")
+                    .commit(Outcome.DENY, "revive_invulnerable");
+            return true;
+        }
+        trace.step("revive_invulnerable", true, "");
 
         // 无敌：取消所有伤害
-        if (DefenseHandler.isInvincible(stats)) return true;
+        if (DefenseHandler.isInvincible(stats)) {
+            trace.step("invincible", Outcome.DENY, "toggle_on").commit(Outcome.DENY, "invincible");
+            return true;
+        }
+        trace.step("invincible", true, "");
 
         // 检查免疫
-        if (DefenseHandler.isImmune(stats, source, player)) return true;
+        if (DefenseHandler.isImmune(stats, source, player)) {
+            trace.step("immune", Outcome.DENY, "source=" + source.getMsgId()).commit(Outcome.DENY, "immune");
+            return true;
+        }
+        trace.step("immune", true, "");
 
         // 闪避 / 格挡：一次判定、结果缓存，后续的事件层与弹射物命中层复用同一个结果。
         // 顺序是「先闪避、后格挡」—— 闪避的语义是「攻击根本不存在」，所以优先。
@@ -700,6 +756,11 @@ public final class StatEventHandler {
                     net.minecraft.network.chat.Component.translatable("message.infinitestats.dodged"),
                     true
             );
+            // 闪避成功也反伤：被挡下的这一击按伤害反射比例反弹给攻击者
+            boolean reflected = DefenseHandler.applyAvoidReflection(player, stats, incomingAmount, source);
+            trace.step("avoid", Outcome.DENY, "dodged source=" + source.getMsgId())
+                    .step("reflect", reflected, "base=" + incomingAmount)
+                    .commit(Outcome.DENY, "dodged");
             return true;
         }
         if (avoid == DefenseHandler.AVOID_BLOCK) {
@@ -707,8 +768,15 @@ public final class StatEventHandler {
                     net.minecraft.network.chat.Component.translatable("message.infinitestats.blocked"),
                     true
             );
+            // 格挡成功也反伤：被挡下的这一击按伤害反射比例反弹给攻击者
+            boolean reflected = DefenseHandler.applyAvoidReflection(player, stats, incomingAmount, source);
+            trace.step("avoid", Outcome.DENY, "blocked source=" + source.getMsgId())
+                    .step("reflect", reflected, "base=" + incomingAmount)
+                    .commit(Outcome.DENY, "blocked");
             return true;
         }
+        trace.step("avoid", true, "no_avoid source=" + source.getMsgId())
+                .commit(Outcome.PASS, "hit_allowed");
         return false;
     }
 
@@ -783,11 +851,31 @@ public final class StatEventHandler {
                         + " estimate=" + estimate + " dmg=" + damage
                         + " hp=" + before + "->" + target.getHealth()
                         + " invulnerableTime=" + target.invulnerableTime);
+                if (Diag.enabled()) {
+                    Diag.Trace trace = Diag.trace("true_damage", target.getName().getString(),
+                            "AttackEntityEvent", player.tickCount);
+                    trace.step("has_points", stats.getStatValue("true_damage") > 0,
+                                    "true_damage=" + stats.getStatValue("true_damage"))
+                            .step("base_resolve", estimate > 0, "estimate=" + estimate)
+                            .step("crit", true, "multiplier="
+                                    + AttackHandler.calculateCritMultiplier(player, stats, isFullAttack))
+                            .step("land", target.getHealth() < before,
+                                    "dmg=" + damage + " hp=" + before + "->" + target.getHealth())
+                            .commit(Outcome.PASS, "true_damage=" + damage);
+                }
                 // 告诉随后那次 LivingHurtEvent：这个目标的真伤已经结算过了。
                 MELEE_TRUE_DAMAGE_DONE.set(target.getUUID());
             } else {
                 debugTrueDamage("melee skip: true_damage stat=" + stats.getStatValue("true_damage")
                         + " estimate=" + estimate);
+                if (Diag.enabled()) {
+                    Diag.trace("true_damage", target.getName().getString(),
+                                    "AttackEntityEvent", player.tickCount)
+                            .step("has_points", stats.getStatValue("true_damage") > 0,
+                                    "true_damage=" + stats.getStatValue("true_damage"))
+                            .step("base_resolve", estimate > 0, "estimate=" + estimate)
+                            .commit(Outcome.SKIP, "true_damage=0");
+                }
             }
         });
     }
@@ -1179,6 +1267,34 @@ public final class StatEventHandler {
     }
 
     /**
+     * 禁疗：治疗入口拦截（{@code LivingHealEvent}）。
+     * <p>
+     * 与 {@code LivingEntitySetHealthMixin} 双保险：这里拦的是走 {@code heal()} /
+     * {@code LivingHealEvent} 的治疗（药水、自然回血、其它模组的治疗法术等），
+     * Mixin 拦的是直接 {@code setHealth} 加血 / 增血。本模组自身的回血通过 bypass 放行。
+     */
+    @SubscribeEvent(priority = EventPriority.HIGHEST, receiveCanceled = true)
+    public static void onLivingHeal(LivingHealEvent event) {
+        LivingEntity entity = event.getEntity();
+        if (entity.level().isClientSide) return;
+        if (BanHealingHandler.bypassed()) return;
+        if (BanHealingHandler.shouldBlockHeal(entity, event.getAmount())) {
+            event.setCanceled(true);
+            event.setAmount(0);
+        }
+    }
+
+    /**
+     * 处于禁疗状态的目标真正死亡（死亡事件未被取消）时清除禁疗，避免复活 / 重生后残留。
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
+    public static void onLivingDeathClearBan(LivingDeathEvent event) {
+        if (!event.isCanceled()) {
+            BanHealingHandler.clearBan(event.getEntity());
+        }
+    }
+
+    /**
      * 原始伤害快照（HIGHEST，先于所有 Forge 监听器执行）。
      * <p>
      * 这里拿到的只是「目标 {@code hurt()} 已经把 amount 交给 Forge 之后」的值，所以它<b>不能</b>
@@ -1193,6 +1309,10 @@ public final class StatEventHandler {
 
     @SubscribeEvent(priority = EventPriority.LOW, receiveCanceled = true)
     public static void onLivingHurt(LivingHurtEvent event) {
+        if (event.getEntity() instanceof ServerPlayer hurtTick) {
+            hurtTick.getCapability(PlayerStatsProvider.PLAYER_STATS)
+                    .ifPresent(stats -> stats.markDamageEventTick(hurtTick.tickCount));
+        }
         AttackHandler.takeTrueDamage(event.getEntity(), event.getSource());
         final float[] trueDamage = {0};
         // 进入本方法时事件已取消：主伤害不再结算。本模组自己的格挡 / 闪避 / 免疫 / 无敌
@@ -1263,21 +1383,36 @@ public final class StatEventHandler {
                     }
                 }
 
-                // 真伤基数 = 原始伤害快照 × 本模组的暴击 / 弹射物加成 + 处决加成。
-                // 刻意不用 event.getAmount()：那个值可能已被第三方限伤 / 减伤处理过。
+                // 真伤基数解析：按配置取所有可用来源的最大值，
+                // 避免被第三方限伤 / 锁血压小的数值让真伤缩水。
                 float rawBase = AttackHandler.takeRawHurt(event.getEntity(), event.getSource());
-                if (!(rawBase > 0)) rawBase = eventAmount;
-                // 目标可能在自己的 hurt() 里先把 amount 钳掉（限伤 / 减伤都在事件之前），
-                // 因此近战再和攻击者面板估算取大值：这样「打出来的数字」是钳过的也没关系。
-                if (event.getSource().getDirectEntity() instanceof ServerPlayer) {
-                    rawBase = Math.max(rawBase, AttackHandler.estimateMeleeDamage(player, event.getEntity()));
-                }
+                float baseBefore = rawBase > 0 ? rawBase : eventAmount;
+                float resolvedBase = AttackHandler.resolveTrueDamageBase(
+                        player, event.getEntity(), event.getSource(), rawBase, eventAmount);
                 trueDamage[0] = AttackHandler.calculateTrueDamage(
-                        stats, rawBase * critMultiplier * projectileMultiplier + executeBonus);
+                        stats, resolvedBase * critMultiplier * projectileMultiplier + executeBonus);
                 debugTrueDamage("event target=" + event.getEntity().getName().getString()
-                        + " rawBase=" + rawBase + " crit=" + critMultiplier
+                        + " rawSnapshot=" + rawBase + " eventAmount=" + eventAmount
+                        + " base=" + baseBefore + "->" + resolvedBase
+                        + " crit=" + critMultiplier
                         + " proj=" + projectileMultiplier + " execute=" + executeBonus
                         + " dmg=" + trueDamage[0]);
+                if (Diag.enabled()) {
+                    Diag.Trace trace = Diag.trace("true_damage", event.getEntity().getName().getString(),
+                            "LivingHurtEvent", player.tickCount);
+                    float statValue = stats.getStatValue("true_damage");
+                    trace.step("has_points", statValue > 0, "true_damage=" + statValue)
+                            .step("base_resolve", resolvedBase > 0,
+                                    "snapshot=" + rawBase + " event=" + eventAmount + " base=" + resolvedBase)
+                            .step("crit_proj_execute", true,
+                                    "crit=" + critMultiplier + " proj=" + projectileMultiplier
+                                            + " execute=" + executeBonus);
+                    if (trueDamage[0] > 0) {
+                        trace.commit(Outcome.PASS, "true_damage=" + trueDamage[0]);
+                    } else {
+                        trace.commit(Outcome.SKIP, "true_damage=0");
+                    }
+                }
 
                 // 攻击降低目标最大生命值
                 AttackHandler.applyReduceMaxHealth(player, stats, event.getEntity());
@@ -1335,6 +1470,16 @@ public final class StatEventHandler {
 
                 event.setAmount(amount);
 
+                // 受击无敌帧延长：原版每次受击把 invulnerableTime 固定写成 20，这里按点数加长。
+                // 属性本身不设上限，但无敌帧是「免伤窗口」，200 点就等于 10 秒 —— 再多也没有
+                // 实际意义，超出部分在执行层丢弃（这是效率钳制，不是玩法门槛）。
+                // 用 max 而不是直接赋值：别人设了更长的帧时不要把它改短。
+                float invulnBonus = stats.getStatValue(StatType.fromId("invuln_duration"));
+                if (invulnBonus > 0) {
+                    int bonus = (int) Math.min(invulnBonus, 200);
+                    hurtPlayer.invulnerableTime = Math.max(hurtPlayer.invulnerableTime, 20 + bonus);
+                }
+
                 // 伤害反射
                 if (event.getSource().getEntity() instanceof LivingEntity attacker) {
                     DefenseHandler.applyDamageReflection(hurtPlayer, stats, event.getAmount(), attacker);
@@ -1356,6 +1501,10 @@ public final class StatEventHandler {
 
     @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
     public static void onLivingDamage(LivingDamageEvent event) {
+        if (event.getEntity() instanceof ServerPlayer hurtTick) {
+            hurtTick.getCapability(PlayerStatsProvider.PLAYER_STATS)
+                    .ifPresent(stats -> stats.markDamageEventTick(hurtTick.tickCount));
+        }
         float bonus = AttackHandler.takeTrueDamage(event.getEntity(), event.getSource());
         // 事件被第三方取消：只跳过「主伤害相关」的结算（预拦截 / 吸血 / 额外打击 / 护盾追踪），
         // 真伤是独立扣血，照常落地 —— 别家的闪避 / 无敌 / 限伤不能吞掉它。
@@ -1398,7 +1547,7 @@ public final class StatEventHandler {
             }
         }
 
-        if (bonus > 0 && Float.isFinite(bonus)) {
+        if (bonus > 0) {
             // 真伤直接扣血结算，不叠加进 event.getAmount()：叠加会与主伤害一起被后续的
             // 抗性提升 / 保护附魔 / 吸收护盾，以及其它模组的「单次伤害上限（限伤）」一并削减。
             // 死亡收尾按目标类型分开处理（怪物强制 / 玩家走原版 die），详见 AttackHandler。
@@ -1595,6 +1744,14 @@ public final class StatEventHandler {
 
         // 使用HandlerRegistry处理所有效果（含跳跃检测、被动经验，每玩家独立计数）
         player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
+            try {
+                // 血量对账：捕获绕过标准伤害事件链的非致死掉血，补一次闪避 / 格挡判定。
+                // 必须放在 HandlerRegistry.tickAll 之前 —— DefenseHandler.onTick 会在末尾把
+                // lastKnownHealth 快照更新为当前血量，之后再对账就看不到「上一 tick → 本 tick」的变化了。
+                DefenseHandler.reconcileHealthBypass(player, stats);
+            } catch (Throwable t) {
+                t.printStackTrace();
+            }
             try {
                 HandlerRegistry.tickAll(player, stats, tickCount);
             } catch (Throwable t) {

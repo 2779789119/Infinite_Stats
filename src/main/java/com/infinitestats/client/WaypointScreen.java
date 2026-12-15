@@ -2,6 +2,8 @@ package com.infinitestats.client;
 
 import com.infinitestats.compat.PinyinSearchBridge;
 import com.infinitestats.network.NetworkHandler;
+import com.infinitestats.network.c2s.WaystoneListRequestPacket;
+import com.infinitestats.network.c2s.WaystoneTeleportPacket;
 import com.infinitestats.network.PrivateDimensionPacket;
 import com.infinitestats.network.WaystoneEntry;
 import com.infinitestats.network.WaypointActionPacket;
@@ -165,7 +167,7 @@ public class WaypointScreen extends PanelScreen {
         }).bounds(settingsX, topPos + TOP_BTN_Y, SETTINGS_BTN_W, TOP_BTN_H).build());
 
         // 顺带要一次「已激活传送石碑」列表（没装传送石碑时服务端回空表）
-        NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.WaystoneListRequestPacket());
+        NetworkHandler.CHANNEL.sendToServer(new WaystoneListRequestPacket());
 
         refreshData();
         rebuildRows();
@@ -357,7 +359,7 @@ public class WaypointScreen extends PanelScreen {
 
     /** 请求传送到某块已激活的传送石碑（免费无冷却；服务端会先核对这块石碑是否真的已激活）。 */
     private void teleportToWaystone(WaystoneEntry entry) {
-        NetworkHandler.CHANNEL.sendToServer(new NetworkHandler.WaystoneTeleportPacket(entry.uid));
+        NetworkHandler.CHANNEL.sendToServer(new WaystoneTeleportPacket(entry.uid));
         playClickSound();
     }
 
