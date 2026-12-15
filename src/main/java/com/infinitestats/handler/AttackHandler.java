@@ -417,6 +417,8 @@ public class AttackHandler implements StatEffectHandler {
             byte avoid = victimStats != null ? DefenseHandler.tryAvoid(victim, victimStats, source)
                     : DefenseHandler.AVOID_NONE;
             if (avoid != DefenseHandler.AVOID_NONE) {
+                recordPlayerTrueDamageDenied(attacker, victim, dmg,
+                        avoid == DefenseHandler.AVOID_DODGE ? "dodge" : "block", "true_damage");
                 if (victimStats != null) {
                     // 真伤被闪避 / 格挡时同样触发反伤（与普通攻击的闪避 / 格挡口径一致）
                     DefenseHandler.applyAvoidReflection(victim, victimStats, dmg, source);
@@ -435,6 +437,7 @@ public class AttackHandler implements StatEffectHandler {
                             victim, stats, (float) Math.min(hp, dmg), false))
                     .orElse(false);
             if (revived) {
+                recordPlayerTrueDamageDenied(attacker, victim, dmg, "auto_revive", "true_damage");
                 if (DEBUG_TRUE_DAMAGE) {
                     System.out.println("[InfiniteStats][TrueDamage] player-target lethal-prevented target="
                             + victim.getName().getString() + " dmg=" + dmg);
@@ -449,6 +452,7 @@ public class AttackHandler implements StatEffectHandler {
             } else {
                 applyBanHealingIfEnabled(victim);
             }
+            recordTrueDamageLanding(attacker, victim, dmg, hp, victim.getHealth(), "player_target");
             return;
         }
 
@@ -477,6 +481,35 @@ public class AttackHandler implements StatEffectHandler {
                     + " dmg=" + dmg + " hp=" + hp + "->" + target.getHealth()
                     + " removed=" + target.isRemoved() + " pose=" + target.getPose());
         }
+        recordTrueDamageLanding(attacker, target, dmg, hp, target.getHealth(), "entity_target");
+    }
+
+    /** 真伤在落地阶段被玩家目标的防御挡下：记录「攻击者视角的 true_damage」判定链。 */
+    private static void recordPlayerTrueDamageDenied(ServerPlayer attacker, ServerPlayer victim,
+                                                      float dmg, String why, String trigger) {
+        if (!com.infinitestats.util.diag.Diag.enabled()) return;
+        com.infinitestats.util.diag.Diag.Trace trace = com.infinitestats.util.diag.Diag.trace(
+                "true_damage", attacker.getName().getString(), trigger, attacker.tickCount);
+        if (trace.isNoop()) return;
+        trace.step("target_is_player", true, "target=" + victim.getName().getString())
+                .step("defense", com.infinitestats.util.diag.Outcome.DENY, why + " dmg=" + dmg)
+                .commit(com.infinitestats.util.diag.Outcome.DENY, why);
+    }
+
+    /** 真伤实际落地（扣血成功或已调用死亡流程）：记录最终结果。 */
+    private static void recordTrueDamageLanding(ServerPlayer attacker, LivingEntity target,
+                                                float dmg, double hpBefore, float hpAfter,
+                                                String targetType) {
+        if (!com.infinitestats.util.diag.Diag.enabled()) return;
+        com.infinitestats.util.diag.Diag.Trace trace = com.infinitestats.util.diag.Diag.trace(
+                "true_damage", attacker.getName().getString(), "apply", attacker.tickCount);
+        if (trace.isNoop()) return;
+        boolean changed = hpAfter < hpBefore || target.isRemoved() || target.isDeadOrDying();
+        trace.step("target_type", true, targetType + " target=" + target.getName().getString())
+                .step("land", changed, "dmg=" + dmg + " hp=" + hpBefore + "->" + hpAfter
+                        + " dead=" + target.isDeadOrDying() + " removed=" + target.isRemoved());
+        trace.commit(changed ? com.infinitestats.util.diag.Outcome.PASS
+                : com.infinitestats.util.diag.Outcome.SKIP, changed ? "" : "no_health_change");
     }
 
     /** 真伤落地成功后按配置施加禁疗（独立功能，过期自动清除）。 */
@@ -747,7 +780,9 @@ public class AttackHandler implements StatEffectHandler {
     public static void applyAttackEffects(ServerPlayer player, PlayerStats stats, LivingEntity target) {
         if (stats == null || target == null) return;
         if (APPLYING_ATTACK_EFFECTS.get()) return;
-        if (!stats.isToggleActive("attack_effect") || !stats.hasAttackEffects()) return;
+        if (!com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "attack_effect", "applyAttackEffects",
+                stats.isToggleActive("attack_effect")) || !stats.hasAttackEffects()) return;
 
         APPLYING_ATTACK_EFFECTS.set(true);
         try {
@@ -947,7 +982,9 @@ public class AttackHandler implements StatEffectHandler {
         float dmg = (float) (baseDamage * com.infinitestats.Config.SCOPE_ATTACK_DAMAGE_RATIO.get());
         // 范围波及同样归「取消无敌帧」管：不清的话，周围刚被别的东西打过的目标会被无敌帧吞掉，
         // 表现成「范围攻击只有主目标掉血」。
-        boolean ignoreIFrames = stats.isToggleActive("no_invincibility_frames");
+        boolean ignoreIFrames = com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "no_invincibility_frames", "applyScopeAttack",
+                stats.isToggleActive("no_invincibility_frames"));
         for (LivingEntity e : nearby) {
             if (ignoreIFrames) e.invulnerableTime = 0;
             applyDirectDamage(player, e, dmg);

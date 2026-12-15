@@ -735,7 +735,8 @@ public final class StatEventHandler {
         trace.step("revive_invulnerable", true, "");
 
         // 无敌：取消所有伤害
-        if (DefenseHandler.isInvincible(stats)) {
+        boolean invincible = DefenseHandler.isInvincible(stats);
+        if (invincible) {
             trace.step("invincible", Outcome.DENY, "toggle_on").commit(Outcome.DENY, "invincible");
             return true;
         }
@@ -846,7 +847,13 @@ public final class StatEventHandler {
                     estimate * AttackHandler.calculateCritMultiplier(player, stats, isFullAttack));
             if (damage > 0) {
                 double before = target.getHealth();
+                boolean wasDead = target.isDeadOrDying();
                 AttackHandler.applyUnavoidableTrueDamage(target, damage, player);
+                boolean landed = target.getHealth() < before;
+                String landReason = landed ? ("hp=" + before + "->" + target.getHealth())
+                        : (!wasDead && target.isDeadOrDying() ? "target_was_lethal_or_removed"
+                        : "no_health_change");
+                if (!landed && target.isAlive() && before <= 0) landReason = "target_already_at_zero";
                 debugTrueDamage("melee target=" + target.getName().getString()
                         + " estimate=" + estimate + " dmg=" + damage
                         + " hp=" + before + "->" + target.getHealth()
@@ -854,14 +861,23 @@ public final class StatEventHandler {
                 if (Diag.enabled()) {
                     Diag.Trace trace = Diag.trace("true_damage", target.getName().getString(),
                             "AttackEntityEvent", player.tickCount);
+                    float statValue = stats.getStatValue("true_damage");
+                    float critMult = AttackHandler.calculateCritMultiplier(player, stats, isFullAttack);
+                    boolean targetValid = !wasDead && !target.isRemoved() && target.isAttackable();
                     trace.step("has_points", stats.getStatValue("true_damage") > 0,
-                                    "true_damage=" + stats.getStatValue("true_damage"))
+                                    "true_damage=" + statValue)
+                            .step("target_valid", targetValid,
+                                    targetValid ? "" : "dead_or_removed")
                             .step("base_resolve", estimate > 0, "estimate=" + estimate)
-                            .step("crit", true, "multiplier="
-                                    + AttackHandler.calculateCritMultiplier(player, stats, isFullAttack))
-                            .step("land", target.getHealth() < before,
-                                    "dmg=" + damage + " hp=" + before + "->" + target.getHealth())
-                            .commit(Outcome.PASS, "true_damage=" + damage);
+                            .step("crit", critMult > 1.0f, "multiplier=" + critMult)
+                            .step("land", landed,
+                                    "dmg=" + damage + " hp=" + before + "->" + target.getHealth()
+                                            + (landed ? "" : " reason=" + landReason));
+                    if (landed) {
+                        trace.commit(Outcome.PASS, "true_damage=" + damage);
+                    } else {
+                        trace.commit(Outcome.SKIP, landReason);
+                    }
                 }
                 // 告诉随后那次 LivingHurtEvent：这个目标的真伤已经结算过了。
                 MELEE_TRUE_DAMAGE_DONE.set(target.getUUID());
@@ -1403,10 +1419,13 @@ public final class StatEventHandler {
                     float statValue = stats.getStatValue("true_damage");
                     trace.step("has_points", statValue > 0, "true_damage=" + statValue)
                             .step("base_resolve", resolvedBase > 0,
-                                    "snapshot=" + rawBase + " event=" + eventAmount + " base=" + resolvedBase)
-                            .step("crit_proj_execute", true,
-                                    "crit=" + critMultiplier + " proj=" + projectileMultiplier
-                                            + " execute=" + executeBonus);
+                                    "snapshot=" + rawBase + " event=" + eventAmount
+                                            + " base=" + resolvedBase
+                                            + (rawBase > 0 ? " src=snapshot" : " src=event_or_panel"))
+                            .step("crit", Outcome.PASS, "crit=" + critMultiplier
+                                    + (critMultiplier > 1.0f ? "" : " (no_crit)"))
+                            .step("projectile", Outcome.PASS, "proj=" + projectileMultiplier)
+                            .step("execute", Outcome.PASS, "execute=" + executeBonus);
                     if (trueDamage[0] > 0) {
                         trace.commit(Outcome.PASS, "true_damage=" + trueDamage[0]);
                     } else {
@@ -1462,7 +1481,7 @@ public final class StatEventHandler {
 
                 // 摔落伤害减免
                 boolean isFall = event.getSource() == hurtPlayer.level().damageSources().fall();
-                amount = DefenseHandler.applyFallDamageReduction(stats, amount, isFall);
+                amount = DefenseHandler.applyFallDamageReduction(hurtPlayer, stats, amount, isFall);
                 if (amount <= 0) {
                     event.setCanceled(true);
                     return;

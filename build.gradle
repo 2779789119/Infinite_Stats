@@ -155,6 +155,41 @@ tasks.named('compileJava', JavaCompile).configure {
     outputs.file(layout.buildDirectory.file("tmp/compileJava/${mod_id}.refmap.json"))
 }
 
+// Mixin 注解处理器（0.8.5）只把普通目标的 @Shadow 字段映射写进复合 tsrg
+// （build/tmp/compileJava/compileJava-mappings.tsrg），refmap 里不会出现这些字段条目；
+// 实际启动时校验显示 "Using refmap infinitestats.refmap.json" 的 @Shadow 字段因此找不到目标，
+// Injectable 阶段直接崩。这里从复合 tsrg 把 Shadow 字段补回 refmap —— 仅改这一份生成文件，
+// 类本身和混入逻辑保持原样。
+tasks.named('compileJava', JavaCompile).configure {
+    doLast {
+        def baseDir = layout.buildDirectory.dir("tmp/compileJava").get().asFile
+        def refmapFile = new File(baseDir, "compileJava-refmap.json")
+        def tsrgFile = new File(baseDir, "compileJava-mappings.tsrg")
+        def refmap = new groovy.json.JsonSlurper().parse(refmapFile)
+        if (!refmap.mappings) refmap.mappings = [:]
+        if (!refmap.data) refmap.data = [:]
+        def seen = [] as Set
+        tsrgFile.eachLine { line ->
+            def parts = line.trim().split(/\s+/)
+            if (parts.length == 3 && parts[0].contains('/mixin/')) {
+                def mixin = parts[0]
+                def fieldName = parts[1]
+                def mapped = parts[2]
+                if (seen.add(mixin + ':' + fieldName)) {
+                    if (!refmap.mappings[mixin]) refmap.mappings[mixin] = [:]
+                    refmap.mappings[mixin][fieldName] = mapped
+                    if (!refmap.data.searge) refmap.data.searge = [:]
+                    if (!refmap.data.searge[mixin]) refmap.data.searge[mixin] = [:]
+                    refmap.data.searge[mixin][fieldName] = mapped
+                }
+            }
+        }
+        refmapFile.setText(new groovy.json.JsonBuilder(refmap).toString(), 'UTF-8')
+        new File(baseDir, "infinitestats.refmap.json").setText(
+                new groovy.json.JsonBuilder(refmap).toString(), 'UTF-8')
+    }
+}
+
 // ============================================================
 // 打包：两个产物（assemble / build 一起产出，一内嵌一不内嵌）
 //   命名规则：英文名称-中文名称-模组版本-模组加载器-游戏版本

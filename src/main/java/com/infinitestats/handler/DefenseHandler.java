@@ -175,7 +175,10 @@ public class DefenseHandler implements StatEffectHandler {
      * {@code MobEffectEvent.Remove} 驳回普通 {@code removeEffect}，那样每 tick 重试都会失败。
      */
     public static void applyDebuffImmunity(ServerPlayer player, PlayerStats stats) {
-        if (!stats.isToggleActive("debuff_immunity") || !stats.hasBlockingEffects()) return;
+        boolean active = com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "debuff_immunity", "applyDebuffImmunity",
+                stats.isToggleActive("debuff_immunity"));
+        if (!active || !stats.hasBlockingEffects()) return;
 
         var effects = player.getActiveEffects();
         if (effects.isEmpty()) return;
@@ -346,7 +349,9 @@ public class DefenseHandler implements StatEffectHandler {
      * @return true表示复活成功，取消死亡
      */
     public static boolean handleAutoRevive(ServerPlayer player, PlayerStats stats) {
-        if (!stats.isToggleActive("auto_revive")) return false;
+        if (!com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "auto_revive", "handleAutoRevive",
+                stats.isToggleActive("auto_revive"))) return false;
 
         long gameTick = player.level().getGameTime();
         long cooldownTicks = Config.AUTO_REVIVE_COOLDOWN.get() * 20L;
@@ -446,7 +451,9 @@ public class DefenseHandler implements StatEffectHandler {
      */
     public static boolean handleVoidEscape(ServerPlayer player, PlayerStats stats, boolean allowDying) {
         if (!Config.AUTO_REVIVE_VOID_ESCAPE.get()) return false;
-        if (!stats.isToggleActive("auto_revive")) return false;
+        if (!com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "auto_revive", "handleVoidEscape",
+                stats.isToggleActive("auto_revive"))) return false;
         if (player.isRemoved()) return false;
         if (!allowDying && player.isDeadOrDying()) return false;
         if (!isOutOfWorld(player)) return false;
@@ -765,6 +772,11 @@ public class DefenseHandler implements StatEffectHandler {
      * 处理摔落伤害减免（正=减免，负=增伤）
      */
     public static float applyFallDamageReduction(PlayerStats stats, float amount, boolean isFall) {
+        return applyFallDamageReduction(null, stats, amount, isFall);
+    }
+
+    /** 带诊断的重载：有玩家上下文时记录免摔落开关的判定链。 */
+    public static float applyFallDamageReduction(ServerPlayer player, PlayerStats stats, float amount, boolean isFall) {
         if (!isFall) return amount;
 
         float fallResist = stats.getStatValue(StatType.fromId("fall_resist"));
@@ -775,7 +787,12 @@ public class DefenseHandler implements StatEffectHandler {
         }
 
         // 免疫摔落开关（优先于任何计算）
-        if (stats.isToggleActive("no_fall_damage")) {
+        boolean noFall = player != null
+                ? com.infinitestats.util.diag.Diag.toggle(
+                        player, stats, "no_fall_damage", "applyFallDamageReduction",
+                        stats.isToggleActive("no_fall_damage"))
+                : stats.isToggleActive("no_fall_damage");
+        if (noFall) {
             return 0;
         }
         return amount;
@@ -786,19 +803,27 @@ public class DefenseHandler implements StatEffectHandler {
      */
     public static boolean isImmune(PlayerStats stats, net.minecraft.world.damagesource.DamageSource source, ServerPlayer player) {
         // 火焰免疫
-        if (stats.isToggleActive("fire_immunity") && source.is(DamageTypeTags.IS_FIRE)) {
+        if (com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "fire_immunity", "isImmune",
+                stats.isToggleActive("fire_immunity")) && source.is(DamageTypeTags.IS_FIRE)) {
             return true;
         }
         // 弹射物免疫
-        if (stats.isToggleActive("projectile_immunity") && source.is(DamageTypeTags.IS_PROJECTILE)) {
+        if (com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "projectile_immunity", "isImmune",
+                stats.isToggleActive("projectile_immunity")) && source.is(DamageTypeTags.IS_PROJECTILE)) {
             return true;
         }
         // 爆炸免疫
-        if (stats.isToggleActive("explosion_immunity") && source.is(DamageTypeTags.IS_EXPLOSION)) {
+        if (com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "explosion_immunity", "isImmune",
+                stats.isToggleActive("explosion_immunity")) && source.is(DamageTypeTags.IS_EXPLOSION)) {
             return true;
         }
         // 窒息免疫 - inWall伤害没有实体来源，需通过player获取damageSources
-        if (stats.isToggleActive("suffocation_immunity") &&
+        if (com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "suffocation_immunity", "isImmune",
+                stats.isToggleActive("suffocation_immunity")) &&
                 source == player.level().damageSources().inWall()) {
             return true;
         }

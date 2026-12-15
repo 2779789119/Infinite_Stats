@@ -72,6 +72,12 @@ public final class InfiniteStats {
             if (Config.ENABLE_ATTRIBUTE_DISCOVERY.get()) {
                 StatType.discoverModdedAttributes();
             }
+            // 启动时把各兼容桥接的「装没装 / API 能否解析」写进自诊断缓冲
+            try {
+                com.infinitestats.util.diag.CompatDiag.reportAllOnStartup();
+            } catch (Throwable ignored) {
+                // 诊断失败不影响启动
+            }
             System.out.println("[InfiniteStats] Common setup complete — "
                     + StatType.getBuiltinCount() + " built-in + "
                     + (StatType.ALL_STATS.length - StatType.getBuiltinCount()) + " external stats"

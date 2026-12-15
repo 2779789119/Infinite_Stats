@@ -72,13 +72,16 @@ public final class AutoFish {
         FishingHook hook = player.fishing;
 
         // 立即咬钩：手动钓鱼也生效
-        if (hook != null && stats.isToggleActive("instant_bite")
+        if (hook != null && com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "instant_bite", "AutoFish.tick",
+                stats.isToggleActive("instant_bite"))
                 && hook.getPlayerOwner() == player) {
             compressBiteTimers(hook);
         }
 
         // 以下都是「自动钓鱼」的部分
-        if (!stats.isToggleActive("auto_fish")) return;
+        if (!com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "auto_fish", "AutoFish.tick", stats.isToggleActive("auto_fish"))) return;
 
         if (hook != null) {
             // 已有浮标：只在「鱼正咬钩」的窗口内收杆（原版 20~40 tick，错过鱼就跑了）

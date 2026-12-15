@@ -1,6 +1,10 @@
 package com.infinitestats.util.diag;
 
 import com.infinitestats.Config;
+import com.infinitestats.stats.PlayerStats;
+import com.infinitestats.stats.StatType;
+
+import net.minecraft.server.level.ServerPlayer;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -51,6 +55,36 @@ public final class Diag {
     public static Trace trace(String featureId, String subject, String trigger, long tick) {
         if (!enabled()) return Trace.NOOP;
         return new Trace(featureId, subject, trigger, tick);
+    }
+
+    /**
+     * 通用的开关型功能判定链：先判断有没有加点、是否被玩家关闭、是否被配置禁用，
+     * 最后记录实际是否生效。任何 on/off 型属性都可以用这一个入口，避免每个功能各写一套。
+     *
+     * @param statId 属性 ID（如 night_vision / fly）
+     * @param active 功能代码实际是否处于激活状态（true = 生效）
+     * @return 是否生效（与传入的 active 一致）
+     */
+    public static boolean toggle(ServerPlayer player, PlayerStats stats, String statId,
+                                 String trigger, boolean active) {
+        if (!enabled() || player == null || stats == null || statId == null) return active;
+        StatType stat = StatType.fromId(statId);
+        Trace trace = trace("tick.feature", player.getName().getString(), trigger, player.tickCount);
+        if (trace.isNoop()) return active;
+        long level = stats.getStatLevel(statId);
+        boolean hasPoints = level > 0;
+        boolean disabled = stats.isStatDisabled(statId);
+        boolean inactive = stats.isStatInactive(statId);
+        trace.step("has_points", hasPoints, "stat=" + statId + " level=" + level + " max="
+                + (stat == null ? "?" : stat.getMaxLevel()));
+        trace.step("not_disabled", !inactive, "disabled=" + disabled + " inactive=" + inactive);
+        if (!hasPoints || inactive) {
+            trace.commit(Outcome.SKIP, !hasPoints ? "no_points" : "disabled_by_feature_toggle");
+            return false;
+        }
+        trace.step("active", active, active ? "" : "condition_not_met")
+                .commit(active ? Outcome.PASS : Outcome.SKIP, active ? "" : "condition_not_met");
+        return active;
     }
 
     /** 查询最近的判定记录（按时间倒序）；featureId / subject 为 null 表示不过滤。 */

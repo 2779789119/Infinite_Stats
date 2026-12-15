@@ -134,7 +134,8 @@ public class MobilityHandler implements StatEffectHandler {
             return;
         }
 
-        boolean wantFly = stats.isToggleActive("fly");
+        boolean wantFly = com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "fly", "tick", stats.isToggleActive("fly"));
         boolean weProvided = stats.isProviding("fly");
 
         if (wantFly) {
@@ -226,7 +227,11 @@ public class MobilityHandler implements StatEffectHandler {
      * 属性同步包，每 tick 无脑重写会变成刷包。
      */
     public static void applyStepHeight(LivingEntity entity, PlayerStats stats) {
-        float base = stats.isToggleActive("auto_step") ? autoStepHeight() : DEFAULT_STEP_HEIGHT;
+        boolean autoStep = entity instanceof ServerPlayer sp
+                ? com.infinitestats.util.diag.Diag.toggle(
+                        sp, stats, "auto_step", "tick", stats.isToggleActive("auto_step"))
+                : stats.isToggleActive("auto_step");
+        float base = autoStep ? autoStepHeight() : DEFAULT_STEP_HEIGHT;
         float target = stepHeightOf(stats);
 
         // 原版通道：字段固定写基准值（不写目标值，避免与下面的属性重复相加）

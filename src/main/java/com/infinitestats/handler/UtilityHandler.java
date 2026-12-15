@@ -120,7 +120,8 @@ public class UtilityHandler implements StatEffectHandler {
         }
 
         // 交易即刻补货：正在与村民交易时把已消耗的条目立刻补满
-        if (tickCount % 5 == 0 && stats.isToggleActive("trade_restock")) {
+        if (tickCount % 5 == 0 && com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "trade_restock", "tick", stats.isToggleActive("trade_restock"))) {
             try {
                 restockTrade(player);
             } catch (Throwable t) {
@@ -130,7 +131,11 @@ public class UtilityHandler implements StatEffectHandler {
 
         // 钓鱼：自动钓鱼（主手持竿自动抛竿、咬钩即收杆）+ 立即咬钩（压缩咬钩前的两段等待）。
         // 每 tick 检查，因为咬钩窗口只有 20~40 tick
-        if (stats.isToggleActive("auto_fish") || stats.isToggleActive("instant_bite")) {
+        boolean autoFish = com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "auto_fish", "tick", stats.isToggleActive("auto_fish"));
+        boolean instantBite = com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "instant_bite", "tick", stats.isToggleActive("instant_bite"));
+        if (autoFish || instantBite) {
             try {
                 AutoFish.tick(player, stats);
             } catch (Throwable t) {
@@ -139,13 +144,15 @@ public class UtilityHandler implements StatEffectHandler {
         }
 
         // 火焰免疫时清除火焰
-        if (stats.isToggleActive("fire_immunity")) {
+        if (com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "fire_immunity", "tick", stats.isToggleActive("fire_immunity"))) {
             player.clearFire();
         }
 
         // Goety 联动（无限灵魂能量）：每 tick 兜底 —— 灵魂能量被消耗后立刻补满。
         // 没解锁 / 没装诡厄巫法时在 GoetyCompat 内短路，零开销。
-        if (stats.isToggleActive("goety_infinite_soul")) {
+        if (com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "goety_infinite_soul", "tick", stats.isToggleActive("goety_infinite_soul"))) {
             try {
                 com.infinitestats.compat.GoetyCompat.onTick(player, stats);
             } catch (Throwable t) {
@@ -156,14 +163,16 @@ public class UtilityHandler implements StatEffectHandler {
         // 生存需求联动：口渴（Thirst Was Taken）与体温（Cold Sweat）。
         // 都是「每 tick 兜底补回」——消耗散落在对方模组的各处分支里，逐个拦截既脆又容易漏。
         // 没解锁 / 没装对应模组时在 compat 内第一步短路，零开销。
-        if (stats.isToggleActive("no_thirst")) {
+        if (com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "no_thirst", "tick", stats.isToggleActive("no_thirst"))) {
             try {
                 com.infinitestats.compat.ThirstCompat.onTick(player);
             } catch (Throwable t) {
                 t.printStackTrace();
             }
         }
-        if (stats.isToggleActive("no_temperature")) {
+        if (com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "no_temperature", "tick", stats.isToggleActive("no_temperature"))) {
             try {
                 com.infinitestats.compat.ColdSweatCompat.onTick(player);
             } catch (Throwable t) {
@@ -173,7 +182,8 @@ public class UtilityHandler implements StatEffectHandler {
 
         // 无限魔力：Iron's 法术书（玩家法力）/ Ars Nouveau（魔源）/ Botania（携带魔力 + 附近魔力池）。
         // 三条各自懒解析、装哪个补哪个；没解锁时这一步直接跳过。
-        if (stats.isToggleActive("infinite_mana")) {
+        if (com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "infinite_mana", "tick", stats.isToggleActive("infinite_mana"))) {
             try {
                 com.infinitestats.compat.ManaCompat.onTick(player, tickCount);
             } catch (Throwable t) {
@@ -185,7 +195,8 @@ public class UtilityHandler implements StatEffectHandler {
         // （RF / Mekanism / 热力 / EIO / 沉浸工程等最终都走 Forge Energy）保持满电；
         // 玩家自己放置的能量方块按配置间隔扫描补满（见 EnergyCompat）。
         // 没解锁时在 EnergyCompat 内第一步短路，零开销。
-        if (stats.isToggleActive("infinite_energy")) {
+        if (com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "infinite_energy", "tick", stats.isToggleActive("infinite_energy"))) {
             try {
                 com.infinitestats.compat.EnergyCompat.onTick(player, stats, tickCount);
             } catch (Throwable t) {
@@ -282,7 +293,8 @@ public class UtilityHandler implements StatEffectHandler {
      * 优化：只在玩家没有夜视效果时才施加，避免反复刷新
      */
     private void applyNightVision(ServerPlayer player, PlayerStats stats) {
-        boolean nightVision = stats.isToggleActive("night_vision");
+        boolean nightVision = com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "night_vision", "tick", stats.isToggleActive("night_vision"));
         boolean weProvided = stats.isProviding("night_vision");
 
         if (nightVision) {
@@ -324,7 +336,8 @@ public class UtilityHandler implements StatEffectHandler {
      * 应用水下呼吸
      */
     private void applyWaterBreathing(ServerPlayer player, PlayerStats stats) {
-        boolean waterBreathing = stats.isToggleActive("water_breathing");
+        boolean waterBreathing = com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "water_breathing", "tick", stats.isToggleActive("water_breathing"));
         if (waterBreathing) {
             player.setAirSupply(player.getMaxAirSupply());
             if (!DefenseHandler.isProtected(stats, MobEffects.WATER_BREATHING)) {
@@ -337,7 +350,8 @@ public class UtilityHandler implements StatEffectHandler {
      * 应用免饥饿
      */
     private void applyNoHunger(ServerPlayer player, PlayerStats stats) {
-        boolean noHunger = stats.isToggleActive("no_hunger");
+        boolean noHunger = com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "no_hunger", "tick", stats.isToggleActive("no_hunger"));
         if (noHunger) {
             FoodData food = player.getFoodData();
             food.setFoodLevel(20);
@@ -356,7 +370,8 @@ public class UtilityHandler implements StatEffectHandler {
      * toggle ON → 始终确保隐身生效；toggle OFF → 仅当效果属于本模组时才移除
      */
     private void applyInvisibility(ServerPlayer player, PlayerStats stats) {
-        boolean invis = stats.isToggleActive("invisibility");
+        boolean invis = com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "invisibility", "tick", stats.isToggleActive("invisibility"));
         boolean weProvided = stats.isProviding("invisibility");
 
         if (invis) {
@@ -395,7 +410,8 @@ public class UtilityHandler implements StatEffectHandler {
      * 范围由配置文件 magnetRange 决定（默认 10 格，3-50 可调）
      */
     private void applyItemMagnet(ServerPlayer player, PlayerStats stats) {
-        if (!stats.isToggleActive("item_magnet")) return;
+        if (!com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "item_magnet", "tick", stats.isToggleActive("item_magnet"))) return;
 
         double range = Config.MAGNET_RANGE.get();
 
@@ -416,7 +432,8 @@ public class UtilityHandler implements StatEffectHandler {
      * 应用经验磁铁 — 范围由配置文件 magnetRange 决定
      */
     private void applyXpMagnet(ServerPlayer player, PlayerStats stats) {
-        if (!stats.isToggleActive("xp_magnet")) return;
+        if (!com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "xp_magnet", "tick", stats.isToggleActive("xp_magnet"))) return;
 
         double range = Config.MAGNET_RANGE.get();
         AABB area = new AABB(
@@ -452,7 +469,8 @@ public class UtilityHandler implements StatEffectHandler {
      * 调用频率由 onTick 节流为每 4 tick 一次。
      */
     private void applyProjectileTracking(ServerPlayer player, PlayerStats stats) {
-        if (!stats.isToggleActive("projectile_tracking")) return;
+        if (!com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "projectile_tracking", "tick", stats.isToggleActive("projectile_tracking"))) return;
 
         Level level = player.level();
         double range = Config.PROJECTILE_TRACKING_RANGE.get();
@@ -545,7 +563,8 @@ public class UtilityHandler implements StatEffectHandler {
      * 覆盖主物品栏 + 盔甲 + 副手 + Curios 饰品栏。
      */
     private void applyAutoRepair(ServerPlayer player, PlayerStats stats) {
-        if (!stats.isToggleActive("auto_repair")) return;
+        if (!com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "auto_repair", "tick", stats.isToggleActive("auto_repair"))) return;
 
         boolean changed = repairToFull(player.getInventory().items)
                 | repairToFull(player.getInventory().armor)
@@ -634,8 +653,10 @@ public class UtilityHandler implements StatEffectHandler {
         // 连锁过程中触发的破坏事件：交给原版处理这一格即可，不再二次扩散
         if (CHAINING.get()) return;
 
-        boolean autoSmelt = stats.isToggleActive("auto_smelt");
-        boolean veinMiner = stats.isToggleActive("vein_miner");
+        boolean autoSmelt = com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "auto_smelt", "BreakEvent", stats.isToggleActive("auto_smelt"));
+        boolean veinMiner = com.infinitestats.util.diag.Diag.toggle(
+                player, stats, "vein_miner", "BreakEvent", stats.isToggleActive("vein_miner"));
 
         VeinMinerConfig cfg = stats.getVeinMinerConfig();
         if (veinMiner && cfg.isRequireSneak() && !player.isShiftKeyDown()) veinMiner = false;
