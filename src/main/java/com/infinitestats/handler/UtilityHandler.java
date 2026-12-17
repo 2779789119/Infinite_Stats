@@ -20,7 +20,6 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.npc.Villager;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.food.FoodData;
 import net.minecraft.world.item.ItemStack;
@@ -49,6 +48,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 功能类属性处理器
  * 处理：夜视、水下呼吸、免饥饿、物品磁铁、隐身、连锁挖掘、自动冶炼、经验磁铁等
  */
+@SuppressWarnings("null")
 public class UtilityHandler implements StatEffectHandler {
 
     @Override
@@ -429,7 +429,9 @@ public class UtilityHandler implements StatEffectHandler {
     }
 
     /**
-     * 应用经验磁铁 — 范围由配置文件 magnetRange 决定
+     * 应用经验磁铁 — 范围由配置文件 magnetRange 决定。
+     * 直接到账：范围内经验球在服务端结算为经验值直接给玩家（走 {@code giveExperiencePoints}，
+     * 因此 {@code xp_gain} 与原版经验加成都照常生效），随后移除经验球，不再靠飞行吸附。
      */
     private void applyXpMagnet(ServerPlayer player, PlayerStats stats) {
         if (!com.infinitestats.util.diag.Diag.toggle(
@@ -442,14 +444,13 @@ public class UtilityHandler implements StatEffectHandler {
         );
 
         List<ExperienceOrb> orbs = player.level().getEntitiesOfClass(ExperienceOrb.class, area);
-        Vec3 playerPos = player.position();
-
         for (ExperienceOrb orb : orbs) {
-            Vec3 diff = playerPos.subtract(orb.position());
-            double dist = diff.length();
-            if (dist > 1.0) {
-                orb.setDeltaMovement(diff.normalize().scale(0.5));
+            if (orb.isRemoved()) continue;
+            int value = orb.getValue();
+            if (value > 0) {
+                player.giveExperiencePoints(value);
             }
+            orb.discard();
         }
     }
 
@@ -785,6 +786,7 @@ public class UtilityHandler implements StatEffectHandler {
         return true;
     }
 
+    @SuppressWarnings("deprecation")
     private static boolean hasSilkTouch(ItemStack tool) {
         return EnchantmentHelper.getItemEnchantmentLevel(Enchantments.SILK_TOUCH, tool) > 0;
     }

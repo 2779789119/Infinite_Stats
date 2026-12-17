@@ -24,6 +24,7 @@ import java.util.function.Supplier;
  * 刻意不做「原始值快照」式的并发校验（与 {@link EditItemMetaPacket} 一致）：杀敌数会随战斗实时增长，
  * 快照校验会导致频繁误判；这里只校验「槽位一致 + 物品 id 一致 + 确实是拔刀剑」。
  */
+@SuppressWarnings("null")
 public final class EditItemBladePacket {
 
     private final int selectedSlot;

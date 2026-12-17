@@ -1,9 +1,10 @@
 package com.infinitestats.stats;
 
+import net.minecraftforge.registries.ForgeRegistries;
+
 import com.infinitestats.Config;
 import com.infinitestats.crafting.PortableBrewingData;
 import com.infinitestats.furnace.PlayerFurnaceData;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -92,6 +93,35 @@ public class PlayerStats {
      */
     private final Map<Object, Byte> avoidDecisions = new IdentityHashMap<>();
     private long avoidDecisionTick = Long.MIN_VALUE;
+    /**
+     * 本 tick 最近一次成功闪避 / 格挡（0 = 没有，1 = 闪避，2 = 格挡）。
+     * <p>
+     * 用于让「同 tick 已经闪避成功」的连带伤害 / 绕过事件链的直接扣血 / 致死结算也被闪避覆盖，
+     * 不需要再 roll 一次。只做运行时缓存，不持久化也不同步。
+     */
+    private long avoidSuccessTick = Long.MIN_VALUE;
+    private byte avoidSuccessResult = 0;
+
+    /**
+     * 最近一次「免死拦截 / 零血拉回」发生的 tick（玩家自身 tickCount）。
+     * <p>
+     * 用于识别「我方刚把角色从死亡边缘拉回来，紧接着就有人要强制重生」的场景：
+     * 此时玩家还活着、死亡流程也没放行，强制重生只会制造一次假的死亡（掉物品 / 弹死亡界面）。
+     * 只做运行时缓存，不持久化也不同步。
+     */
+    private long lastDeathGuardTick = Long.MIN_VALUE;
+
+    /** 记录一次免死拦截 / 零血恢复。 */
+    public void markDeathGuard(long tick) {
+        this.lastDeathGuardTick = tick;
+    }
+
+    /** 是否刚刚（{@code maxAge} tick 内）由本模组完成过免死拦截 / 零血恢复。 */
+    public boolean isRecentDeathGuard(long tick, long maxAge) {
+        if (lastDeathGuardTick == Long.MIN_VALUE) return false;
+        long age = tick - lastDeathGuardTick;
+        return age >= 0 && age <= maxAge;
+    }
 
     /**
      * 已经移除的属性 id。
@@ -724,6 +754,15 @@ public class PlayerStats {
     public void putAvoidDecision(Object source, long tick, byte result) {
         syncAvoidDecisionTick(tick);
         avoidDecisions.put(source, result);
+        if (result != 0) {
+            avoidSuccessTick = tick;
+            avoidSuccessResult = result;
+        }
+    }
+
+    /** 本 tick 是否已经成功闪避 / 格挡过（0 = 没有，1 = 闪避，2 = 格挡）。 */
+    public byte getAvoidSuccess(long tick) {
+        return avoidSuccessTick == tick ? avoidSuccessResult : 0;
     }
 
     private void syncAvoidDecisionTick(long tick) {
@@ -949,7 +988,7 @@ public class PlayerStats {
 
         ResourceLocation effectRl = ResourceLocation.tryParse(effectId);
         if (effectRl == null) return false;
-        return BuiltInRegistries.MOB_EFFECT
+        return ForgeRegistries.MOB_EFFECTS
                 .getHolder(ResourceKey.create(Registries.MOB_EFFECT, effectRl))
                 .map(holder -> holder.is(tag))
                 .orElse(false);

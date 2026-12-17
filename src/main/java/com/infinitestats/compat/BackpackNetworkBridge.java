@@ -1,6 +1,7 @@
 package com.infinitestats.compat;
 
 import net.minecraftforge.registries.ForgeRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -30,6 +31,7 @@ import java.util.Map;
  *
  * SB 未加载或反射失败时会安全降级（返回空列表 / 空栈）。
  */
+@SuppressWarnings("null")
 public final class BackpackNetworkBridge {
     private static final Logger LOGGER = LoggerFactory.getLogger(BackpackNetworkBridge.class);
 
@@ -180,7 +182,8 @@ public final class BackpackNetworkBridge {
             for (int i = 0; i < h.getSlots(); i++) {
                 ItemStack s = h.getStackInSlot(i);
                 if (s.isEmpty()) continue;
-                String key = String.valueOf(ForgeRegistries.ITEMS.getKey(s.getItem())) + ":" + (s.getTag() == null ? "" : s.getTag().toString());
+                CompoundTag tag = s.getTag();
+                String key = String.valueOf(ForgeRegistries.ITEMS.getKey(s.getItem())) + ":" + (tag == null ? "" : tag.toString());
                 ItemStack acc = merged.get(key);
                 if (acc == null) {
                     acc = s.copy();

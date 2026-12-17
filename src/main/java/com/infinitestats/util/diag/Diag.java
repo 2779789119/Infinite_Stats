@@ -110,6 +110,8 @@ public final class Diag {
             }
         }
 
+        // 未加点属预期状态：保留在环形缓冲供查询，但不写日志，也不参与重复汇总
+        if (record.result == Outcome.SKIP && "no_points".equals(record.reason)) return;
         Step fail = record.firstFail();
         String signature = record.result + "|" + record.reason + "|"
                 + (fail == null ? "" : fail.name + "|" + fail.reason);

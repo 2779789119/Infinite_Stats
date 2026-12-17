@@ -27,6 +27,7 @@ import net.minecraftforge.network.NetworkHooks;
  *       附魔单独变成附魔书。</li>
  * </ul>
  */
+@SuppressWarnings("null")
 public final class PortableGuis {
 
     /** 「随身附魔台」属性 id：1 点解锁的开关（是否能用随身进阶高级附魔台）。 */

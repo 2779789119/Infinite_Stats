@@ -17,7 +17,6 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -97,6 +96,7 @@ public final class ItemAndDamageRegressionTests {
     }
 
     @GameTest(template = "empty")
+    @SuppressWarnings("deprecation")
     public static void editorWirePreservesUnchangedAndCustomFields(GameTestHelper helper) {
         ItemStack stack = new ItemStack(Items.IRON_SWORD);
         ListTag originalAttrs = ItemEditUtil.readAttributes(stack);

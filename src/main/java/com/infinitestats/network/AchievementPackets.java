@@ -2,7 +2,7 @@ package com.infinitestats.network;
 
 import com.infinitestats.Config;
 import net.minecraft.advancements.Advancement;
-import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.function.Supplier;
 
 /** 成就管理专属网络包与服务端处理逻辑。 */
+@SuppressWarnings("null")
 public final class AchievementPackets {
     private AchievementPackets() {}
 
@@ -212,7 +213,7 @@ public final class AchievementPackets {
             String id = adv.getId().toString();
             String name = display.getTitle().getString();
             String desc = display.getDescription().getString();
-            String iconId = BuiltInRegistries.ITEM.getKey(display.getIcon().getItem()).toString();
+            String iconId = ForgeRegistries.ITEMS.getKey(display.getIcon().getItem()).toString();
             var progress = playerAdvancements.getOrStartProgress(adv);
             boolean completed = progress.isDone();
             int criteriaTotal = adv.getCriteria().size();
@@ -222,11 +223,13 @@ public final class AchievementPackets {
                 if (criterionProgress != null && criterionProgress.isDone()) criteriaDone++;
             }
             int percent = completed ? 100 : Math.round(progress.getPercent() * 100f);
+            Advancement parent = adv.getParent();
+            String parentId = parent != null ? parent.getId().toString() : "";
             list.add(new AchievementInfo(id, name, desc, iconId,
                     completed, percent, criteriaDone, criteriaTotal,
                     display.getFrame().ordinal(),
                     id.contains(":") ? id.substring(0, id.indexOf(':')) : "minecraft",
-                    adv.getParent() != null ? adv.getParent().getId().toString() : "",
+                    parentId,
                     display.isHidden()));
         }
         NetworkHandler.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),

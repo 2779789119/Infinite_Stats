@@ -3,7 +3,6 @@ package com.infinitestats.network.packet.storage;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraftforge.network.NetworkEvent;
 import java.util.function.Supplier;
-import java.util.*;
 
 /**
  * 服务端 → 客户端：同步当前存储网络的物品 ID 列表。

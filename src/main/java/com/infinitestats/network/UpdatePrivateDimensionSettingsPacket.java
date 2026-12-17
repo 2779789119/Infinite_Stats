@@ -17,6 +17,7 @@ import java.util.function.Supplier;
  * 客户端每次点一下开关就把<b>整份</b>设置发过来，服务端校验 / 夹紧取值后存进世界存档，
  * 再原样广播一遍（包含发件人自己）—— 这样两边永远以服务端那份为准。
  */
+@SuppressWarnings("null")
 public final class UpdatePrivateDimensionSettingsPacket {
 
     private final boolean monsterSpawning;

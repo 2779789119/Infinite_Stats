@@ -92,7 +92,9 @@ public class AttributeHandler implements StatEffectHandler {
         for (Map.Entry<String, Attribute> entry : targets.entrySet()) {
             AttributeInstance instance = player.getAttribute(entry.getValue());
             if (instance == null) {
-                if (diag) {
+                // 没加点时属性实例缺失属预期情况，不产生诊断噪音；
+                // 只有确实加了点却找不到属性实例才值得记录。
+                if (diag && value != 0) {
                     com.infinitestats.util.diag.Diag.trace("attribute.apply", player.getName().getString(),
                                     "applyAttribute", player.tickCount)
                             .step("attribute_exists", false, "attribute=" + entry.getKey())

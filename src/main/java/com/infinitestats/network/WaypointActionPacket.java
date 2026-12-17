@@ -20,6 +20,7 @@ import java.util.function.Supplier;
  * 传送点操作数据包（客户端 → 服务器）
  * 用于传送点面板的保存 / 删除 / 传送 / 重命名
  */
+@SuppressWarnings("null")
 public final class WaypointActionPacket {
 
     public enum Action {

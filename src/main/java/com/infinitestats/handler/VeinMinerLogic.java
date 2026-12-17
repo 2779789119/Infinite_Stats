@@ -3,7 +3,6 @@ package com.infinitestats.handler;
 import com.infinitestats.Config;
 import com.infinitestats.stats.VeinMinerConfig;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
@@ -40,6 +39,7 @@ import java.util.regex.Pattern;
  * 客户端的方块标签、服务端配置里的匹配标签都来自本地注册表 / 配置，
  * 多人环境下若服务端改过匹配标签而客户端没改，预览可能与实际差一点（可接受）。
  */
+@SuppressWarnings("null")
 public final class VeinMinerLogic {
 
     private VeinMinerLogic() {}
@@ -228,12 +228,11 @@ public final class VeinMinerLogic {
     }
 
     /** 方块所属标签（按方块缓存，避免每个候选方块都遍历一遍标签注册表）。 */
+    @SuppressWarnings("deprecation")
     private static Set<TagKey<Block>> tagsOf(BlockState state) {
         return BLOCK_TAG_CACHE.computeIfAbsent(state.getBlock(), block -> {
             Set<TagKey<Block>> tags = new HashSet<>();
-            for (TagKey<Block> tag : BuiltInRegistries.BLOCK.getTagNames().toList()) {
-                if (state.is(tag)) tags.add(tag);
-            }
+            block.builtInRegistryHolder().tags().forEach(tags::add);
             return tags;
         });
     }

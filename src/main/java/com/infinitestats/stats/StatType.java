@@ -2,7 +2,6 @@ package com.infinitestats.stats;
 
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.ai.attributes.Attribute;
-import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.attributes.RangedAttribute;
 import net.minecraftforge.registries.ForgeRegistries;
 
@@ -747,6 +746,13 @@ public final class StatType {
                         + "本模组自己的闪避 / 格挡 / 免疫 / 无敌仍可挡下")
                 .build(),
 
+            create("ban_healing").category(StatCategory.ATTACK)
+                .toggle()
+                .description("投入1点解锁：攻击命中时令目标在一段时间内无法被治疗 / 直接加血 / 增血"
+                        + "（时长由配置 Combat.banHealingDuration 决定，默认 5 秒）；"
+                        + "本模组自身的回血、吸血、复活不受限制")
+                .build(),
+
             create("reduce_max_health").category(StatCategory.ATTACK)
                 .perPointValue(1.0f)
                 .description("每次攻击降低目标最大生命值（每点 -1 点，最低保留 1 点）")
@@ -828,7 +834,7 @@ public final class StatType {
                 .build(),
 
             create("health_regen").category(StatCategory.DEFENSE)
-                .perPointValue(0.05f)
+                .perPointValue(0.25f)
                 .build(),
 
             create("damage_reduction").category(StatCategory.DEFENSE)
@@ -853,7 +859,7 @@ public final class StatType {
 
             create("dodge_chance").category(StatCategory.DEFENSE)
                 .percentage()
-                .perPointValue(0.008f)
+                .perPointValue(0.01f)
                 .build(),
 
             create("invuln_duration").category(StatCategory.DEFENSE)
@@ -965,7 +971,13 @@ public final class StatType {
                 .build(),
 
             create("mining_level").category(StatCategory.UTILITY)
-                .perPointValue(1.0f)
+                .toggle()
+                .description("投入1点解锁：无视工具类型与挖掘等级，任意工具 / 空手均可正确采集并掉落所有方块")
+                .build(),
+
+            create("unbreakable_mining").category(StatCategory.UTILITY)
+                .behavior(StatBehavior.TOGGLE).maxLevel(5).perPointValue(0)
+                .description("投入5点解锁：左键点击即可挖掘并掉出原版不可破坏的方块（基岩、末地传送门框架 / 传送门、屏障、命令方块等）；会尊重保护类模组的取消")
                 .build(),
 
             // 方块交互距离：同时写入 Forge 与 Fabric(REA) 两套属性。
@@ -1437,6 +1449,12 @@ public final class StatType {
             float perPoint = com.infinitestats.Config.statPerPoint(stat.id, stat.defaultPerPointValue);
             int maxPoints = com.infinitestats.Config.statMaxPoints(stat.id, stat.defaultMaxLevel);
             if (maxPoints < 1) maxPoints = stat.defaultMaxLevel;
+            // 兼容旧配置：数值型属性改成开关型后，旧 toml 里残留的 _maxPoints（数值型默认无上限
+            // Integer.MAX_VALUE）会被当成解锁所需点数，显示成「需 2147483647 点」。
+            // 开关型属性的解锁点数超过合理范围时回退到出厂默认（1 点）。
+            if (stat.isToggle() && maxPoints > 1000) {
+                maxPoints = stat.defaultMaxLevel;
+            }
             if (perPoint != stat.perPointValue || maxPoints != stat.maxLevel) {
                 changed++;
             }

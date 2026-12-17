@@ -8,7 +8,6 @@ import net.minecraftforge.network.NetworkEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
-import com.infinitestats.client.screen.StatsScreen;
 
 /**
  * 外部属性列表同步（服务端 → 客户端）。
@@ -22,6 +21,7 @@ import com.infinitestats.client.screen.StatsScreen;
  * <p>整份列表只在<b>登录</b>与<b>热重扫</b>时发一次，不进高频的
  * {@link SyncStatsPacket}，避免每次加点都重复几百条文本。
  */
+@SuppressWarnings("null")
 public final class ExternalStatsSyncPacket {
 
     private final List<StatType.ExternalSpec> specs;

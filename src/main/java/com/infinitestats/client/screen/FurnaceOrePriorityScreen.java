@@ -181,7 +181,9 @@ public class FurnaceOrePriorityScreen extends AbstractContainerScreen<FurnaceOre
     /** 拖拽排序状态：源行下标，-1 表示未拖拽。 */
     private int dragIndex = -1;
     private boolean dragging = false;
+    @SuppressWarnings("unused")
     private double dragMouseX;
+    @SuppressWarnings("unused")
     private double dragMouseY;
 
     // ══════════════════════════ 文本 ══════════════════════════

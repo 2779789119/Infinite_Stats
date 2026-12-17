@@ -1,5 +1,6 @@
 package com.infinitestats.compat;
 
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 
@@ -25,6 +26,7 @@ import java.util.Map;
  * 随身工作台 / 熔炉的联动按钮即复用此外观，因此同一组按钮可同时驱动
  * 上述五种存储，无需为每种存储各放一套按钮。
  */
+@SuppressWarnings("null")
 public final class NetworkIO {
     private NetworkIO() {
     }
@@ -220,7 +222,8 @@ public final class NetworkIO {
         List<ItemStack> merged = new ArrayList<>();
         for (ItemStack s : src) {
             if (s.isEmpty()) continue;
-            long key = ((long) Item.getId(s.getItem()) << 32) ^ (s.getTag() == null ? 0 : s.getTag().hashCode());
+            CompoundTag tag = s.getTag();
+            long key = ((long) Item.getId(s.getItem()) << 32) ^ (tag == null ? 0 : tag.hashCode());
             List<ItemStack> bucket = buckets.computeIfAbsent(key, k -> new ArrayList<>(1));
             ItemStack hit = null;
             for (ItemStack m : bucket) {

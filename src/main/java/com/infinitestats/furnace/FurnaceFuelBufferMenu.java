@@ -18,6 +18,7 @@ import net.minecraft.world.level.Level;
  *
  * 格子布局 3 行 × 9 列，数量通过 BulkStorageMenu 单独同步。
  */
+@SuppressWarnings("null")
 public class FurnaceFuelBufferMenu extends BulkStorageMenu {
 
     /** 储备箱行 / 列数（与外部箱子一致）。 */
@@ -186,6 +187,7 @@ public class FurnaceFuelBufferMenu extends BulkStorageMenu {
         }
 
         /** 将物品存入矿石仓：先合并同类已有堆叠（无上限），再填入空槽；返回剩余。 */
+        @SuppressWarnings("unused")
         public ItemStack deposit(ItemStack stack) {
             if (stack.isEmpty()) return stack;
             ItemStack left = stack.copy();

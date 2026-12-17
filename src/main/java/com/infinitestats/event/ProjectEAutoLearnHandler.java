@@ -1,13 +1,13 @@
 package com.infinitestats.event;
 
+import net.minecraftforge.registries.ForgeRegistries;
+
 import com.infinitestats.Config;
 import com.infinitestats.InfiniteStats;
 import com.infinitestats.compat.ProjectEBridge;
 import com.infinitestats.stats.PlayerStats;
 import com.infinitestats.stats.PlayerStatsProvider;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.event.TickEvent;
@@ -80,7 +80,7 @@ public final class ProjectEAutoLearnHandler {
         if (player.level().isClientSide) return;
         if (!ProjectEBridge.isProjectELoaded()) return;
 
-        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        ResourceLocation itemId = ForgeRegistries.ITEMS.getKey(stack.getItem());
         Set<String> known = LEARNED.computeIfAbsent(player.getUUID(), k -> ConcurrentHashMap.newKeySet());
         if (known.contains(itemId.toString())) return;
 

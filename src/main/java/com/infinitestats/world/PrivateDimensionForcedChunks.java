@@ -26,6 +26,7 @@ import java.util.UUID;
  * （{@code known}，带 flat / island 两个维度的标记），而不是「当前在线的玩家」。
  * 开关重新打开时，会把所有登记过的玩家在各自去过的维度上重新加强加载。
  */
+@SuppressWarnings("null")
 public final class PrivateDimensionForcedChunks extends SavedData {
 
     private static final String DATA_NAME = "infinitestats_private_forced_chunks";

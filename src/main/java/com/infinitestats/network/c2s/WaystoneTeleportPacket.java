@@ -14,6 +14,7 @@ import java.util.function.Supplier;
  * 服务端只认「该玩家已激活的石碑」——客户端递上来的 UUID 会被拿去和他自己的列表比对，
  * 不在列表里就什么都不做（见 {@code WaystonesCompat#teleport}）。
  */
+@SuppressWarnings("null")
 public final class WaystoneTeleportPacket {
 
     private final UUID uid;

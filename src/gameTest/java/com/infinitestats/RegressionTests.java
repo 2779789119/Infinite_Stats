@@ -1,9 +1,10 @@
 package com.infinitestats;
 
+import net.minecraft.resources.ResourceLocation;
+
 import com.infinitestats.crafting.PortableCraftingMenu;
 import com.infinitestats.furnace.*;
 import com.infinitestats.handler.*;
-import com.infinitestats.network.NetworkHandler;
 import com.infinitestats.network.SyncStatsPacket;
 import com.infinitestats.stats.*;
 import com.mojang.authlib.GameProfile;
@@ -17,7 +18,6 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.game.ClientboundContainerSetDataPacket;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.SimpleContainer;
@@ -28,7 +28,6 @@ import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.projectile.Arrow;
 import net.minecraft.world.inventory.*;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;

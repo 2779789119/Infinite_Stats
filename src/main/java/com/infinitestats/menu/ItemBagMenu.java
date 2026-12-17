@@ -21,6 +21,7 @@ import net.minecraft.world.item.ItemStack;
  * 槽位顺序刻意排成「主背包 27 格 → 快捷栏 9 格」，和界面上 3×9 + 独立一行的排布一致；
  * 每格对应的 {@code Inventory} 下标由 {@link #inventoryIndexOf(int)} 换算。
  */
+@SuppressWarnings("null")
 public class ItemBagMenu extends AbstractContainerMenu {
 
     /** 界面下方物品栏一共 36 格。 */

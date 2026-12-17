@@ -1,9 +1,10 @@
 package com.infinitestats.crafting;
 
+import net.minecraftforge.registries.ForgeRegistries;
+
 import com.infinitestats.stats.PlayerStats;
 import com.infinitestats.stats.PlayerStatsProvider;
 import com.infinitestats.util.EnchantLimits;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
@@ -18,7 +19,6 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.SwordItem;
 import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.item.enchantment.Enchantment;
-import net.minecraft.world.item.enchantment.EnchantmentCategory;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 
 import java.util.ArrayList;
@@ -149,7 +149,7 @@ public final class PortableInfuser {
     public static List<Enchantment> applicable(ItemStack stack) {
         List<Enchantment> list = new ArrayList<>();
         if (!isSupported(stack)) return list;
-        for (Enchantment enchantment : BuiltInRegistries.ENCHANTMENT) {
+        for (Enchantment enchantment : ForgeRegistries.ENCHANTMENTS) {
             if (canApply(enchantment, stack)) list.add(enchantment);
         }
         list.sort(Comparator.comparingInt(PortableInfuser::basePrice)
@@ -221,7 +221,7 @@ public final class PortableInfuser {
     }
 
     private static String registryName(Enchantment enchantment) {
-        var key = BuiltInRegistries.ENCHANTMENT.getKey(enchantment);
+        var key = ForgeRegistries.ENCHANTMENTS.getKey(enchantment);
         return key == null ? "" : key.toString();
     }
 

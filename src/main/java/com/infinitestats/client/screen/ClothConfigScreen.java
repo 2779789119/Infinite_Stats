@@ -50,6 +50,7 @@ public final class ClothConfigScreen {
         }
     }
 
+    @SuppressWarnings({"unchecked", "rawtypes"})
     private static void addEntry(ConfigEntryBuilder eb, ConfigCategory category,
                                 String group, String key, ForgeConfigSpec.ConfigValue<?> value) {
         Component name = Component.translatable("config.infinitestats." + group + "." + key);
@@ -100,7 +101,6 @@ public final class ClothConfigScreen {
             category.addEntry(b.build());
         } else if (value instanceof ForgeConfigSpec.EnumValue<?> enumValue) {
             if (current instanceof Enum<?> cur) {
-                @SuppressWarnings({"unchecked", "rawtypes"})
                 var b = eb.startEnumSelector(name, (Class) cur.getDeclaringClass(), (Enum) cur);
                 b.setDefaultValue((Enum) (def instanceof Enum<?> e ? e : cur))
                         .setTooltip(tooltip)
@@ -108,10 +108,20 @@ public final class ClothConfigScreen {
                         .setSaveConsumer(v -> setRaw(enumValue, v));
                 category.addEntry(b.build());
             }
+        } else if (current instanceof String str) {
+            var b = eb.startStrField(name, str)
+                    .setTooltip(tooltip)
+                    .setSaveConsumer(v -> setRaw(value, v));
+            ForgeConfigSpec.ValueSpec spec = valueSpecOf(value);
+            if (spec != null) {
+                b.setErrorSupplier(v -> spec.test(v)
+                        ? java.util.Optional.empty()
+                        : java.util.Optional.of(Component.translatable("config.infinitestats.error.invalid", v)));
+            }
+            category.addEntry(b.build());
         } else if (current instanceof List<?>) {
-            @SuppressWarnings("unchecked")
-            List<String> cur = (List<String>) current;
-            category.addEntry(eb.startStrList(name, cur)
+            List<String> curList = (List<String>) current;
+            category.addEntry(eb.startStrList(name, curList)
                     .setTooltip(tooltip)
                     .setSaveConsumer(v -> setRaw(value, v))
                     .build());
@@ -137,6 +147,11 @@ public final class ClothConfigScreen {
         Object spec = Config.SPEC.getSpec().getRaw(value.getPath());
         if (spec instanceof ForgeConfigSpec.ValueSpec vs) return vs.getRange();
         return null;
+    }
+
+    private static ForgeConfigSpec.ValueSpec valueSpecOf(ForgeConfigSpec.ConfigValue<?> value) {
+        Object spec = Config.SPEC.getSpec().getRaw(value.getPath());
+        return spec instanceof ForgeConfigSpec.ValueSpec vs ? vs : null;
     }
 
     private static Component[] tooltipOf(ForgeConfigSpec.ConfigValue<?> value) {

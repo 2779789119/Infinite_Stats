@@ -1,10 +1,12 @@
 package com.infinitestats.mixin;
 
+import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.gen.Accessor;
 import org.spongepowered.asm.mixin.gen.Invoker;
 
 import javax.annotation.Nullable;
@@ -37,4 +39,16 @@ public interface LivingEntityAccessor {
      */
     @Invoker("onEffectAdded")
     void infinitestats$onEffectAdded(MobEffectInstance instance, @Nullable Entity source);
+
+    /**
+     * 血量同步项的键。1.20.1 的 {@code getHealth()} / {@code setHealth()} 实际读写的都是
+     * {@code entityData} 里这一项，并不是实体上的独立字段。
+     * <p>
+     * 部分 Boss 会覆盖 {@code setHealth} / {@code hurt} 来锁血；用访问器拿到这个键后
+     * 直接写 {@code entityData}，即可绕开被覆盖的方法（且客户端同步仍然正常）。
+     */
+    @Accessor("DATA_HEALTH_ID")
+    static EntityDataAccessor<Float> infinitestats$healthAccessor() {
+        throw new AssertionError("Mixin accessor not applied");
+    }
 }

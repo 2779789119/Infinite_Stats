@@ -1,6 +1,5 @@
 package com.infinitestats.entitypanel;
 
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -142,7 +141,7 @@ public final class EntityPanelActions {
     /** 当前效果的注册名（面板里用它回传给服务端）。 */
     public static String effectId(MobEffectInstance instance) {
         if (instance == null) return "";
-        ResourceLocation id = BuiltInRegistries.MOB_EFFECT.getKey(instance.getEffect());
+        ResourceLocation id = ForgeRegistries.MOB_EFFECTS.getKey(instance.getEffect());
         return id == null ? "" : id.toString();
     }
 

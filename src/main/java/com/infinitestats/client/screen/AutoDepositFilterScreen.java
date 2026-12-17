@@ -9,7 +9,6 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvents;
@@ -317,7 +316,7 @@ public class AutoDepositFilterScreen extends PanelScreen {
             setStatus(Component.translatable("screen.infinitestats.deposit_filter.held_empty").getString());
             return;
         }
-        ResourceLocation id = BuiltInRegistries.ITEM.getKey(held.getItem());
+        ResourceLocation id = ForgeRegistries.ITEMS.getKey(held.getItem());
         if (id == null) return;
         String idStr = id.toString();
         Candidate target = null;

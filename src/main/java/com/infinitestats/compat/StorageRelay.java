@@ -4,7 +4,6 @@ import com.infinitestats.Config;
 import com.infinitestats.bag.ItemBag;
 import com.infinitestats.bag.ItemBagActions;
 import com.infinitestats.stats.PlayerStatsProvider;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
@@ -615,6 +614,7 @@ public final class StorageRelay {
 
     /** 一条 BD 侧的配对：BD 网络 ↔ 若干 RS 网络 + 玩家自己的无尽背包。 */
     private static final class BdLink {
+        @SuppressWarnings("unused")
         final int id;
         final Object net;
         final Object storage;
@@ -624,6 +624,7 @@ public final class StorageRelay {
         UUID bagOwner;
         Map<ItemKey, Long> counts = Map.of();
         Map<ItemKey, Long> exposed = Map.of();
+        @SuppressWarnings("unused")
         Map<ItemKey, Object> keys = Map.of();
         List<Object> amounts = List.of();
 
@@ -641,6 +642,7 @@ public final class StorageRelay {
      * 往背包代理里塞要存进无尽背包。合并会让 RS 的插入无法判断该落到哪边。
      */
     private static final class RsLink {
+        @SuppressWarnings("unused")
         final String key;
         final Object net;
         final List<Integer> bdIds = new ArrayList<>();

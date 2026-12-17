@@ -1,7 +1,8 @@
 package com.infinitestats.crafting;
 
+import net.minecraftforge.registries.ForgeRegistries;
+
 import net.minecraft.core.NonNullList;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -229,7 +230,7 @@ public class PortableBrewingData implements Container, ContainerData {
         CompoundTag tag = new CompoundTag();
         tag.put("Items", ContainerHelper.saveAllItems(new CompoundTag(), items));
         tag.putInt("BrewTime", brewTime);
-        tag.putString("Ingredient", BuiltInRegistries.ITEM.getKey(ingredient).toString());
+        tag.putString("Ingredient", ForgeRegistries.ITEMS.getKey(ingredient).toString());
         return tag;
     }
 
@@ -241,8 +242,8 @@ public class PortableBrewingData implements Container, ContainerData {
         ingredient = Items.AIR;
         if (tag.contains("Ingredient")) {
             ResourceLocation id = ResourceLocation.tryParse(tag.getString("Ingredient"));
-            if (id != null && BuiltInRegistries.ITEM.containsKey(id)) {
-                ingredient = BuiltInRegistries.ITEM.get(id);
+            if (id != null && ForgeRegistries.ITEMS.containsKey(id)) {
+                ingredient = ForgeRegistries.ITEMS.getValue(id);
             }
         }
     }

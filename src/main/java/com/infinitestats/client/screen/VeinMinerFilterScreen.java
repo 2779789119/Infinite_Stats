@@ -11,7 +11,6 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvents;
@@ -292,7 +291,7 @@ public class VeinMinerFilterScreen extends PanelScreen {
             setStatus(Component.translatable("screen.infinitestats.vein_filter.held_empty").getString());
             return;
         }
-        ResourceLocation id = BuiltInRegistries.BLOCK.getKey(blockItem.getBlock());
+        ResourceLocation id = ForgeRegistries.BLOCKS.getKey(blockItem.getBlock());
         if (id == null) return;
         String idStr = id.toString();
         Candidate target = null;

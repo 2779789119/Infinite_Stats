@@ -1,6 +1,5 @@
 package com.infinitestats.compat;
 
-import com.infinitestats.compat.NetworkHandle;
 import com.infinitestats.stats.PlayerStats;
 import com.infinitestats.stats.PlayerStatsProvider;
 import net.minecraft.world.entity.player.Player;

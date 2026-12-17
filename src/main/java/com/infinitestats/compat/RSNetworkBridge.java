@@ -1,7 +1,6 @@
 package com.infinitestats.compat;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -34,6 +33,7 @@ import java.util.function.Consumer;
  *
  * 所有 RS 调用均通过反射完成，RS 未加载或反射失败时会安全降级（返回 null / 空）。
  */
+@SuppressWarnings("null")
 public final class RSNetworkBridge {
     private static final Logger LOGGER = LoggerFactory.getLogger(RSNetworkBridge.class);
 
@@ -218,7 +218,7 @@ public final class RSNetworkBridge {
 
     private static boolean isWireless(ItemStack stack) {
         if (stack.isEmpty()) return false;
-        var id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        var id = net.minecraftforge.registries.ForgeRegistries.ITEMS.getKey(stack.getItem());
         // 核心 Refined Storage 与官方扩展 refinedstorageaddons 的无线终端（含无线合成网格），
         // 按物品 id 快速判断；二者都继承自 RS 的 NetworkItem，绑定逻辑完全一致。
         if (id.getPath().contains("wireless")

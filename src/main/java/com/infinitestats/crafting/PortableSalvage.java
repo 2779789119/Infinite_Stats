@@ -3,7 +3,6 @@ package com.infinitestats.crafting;
 import com.infinitestats.mixin.RecipeManagerAccessor;
 import com.infinitestats.mixin.SmithingTransformRecipeAccessor;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.EnchantedBookItem;
 import net.minecraft.world.item.Item;
@@ -61,6 +60,7 @@ import java.util.WeakHashMap;
  * （见 {@link #mapping}），数据包重载后自动失效。客户端预览可能与服务端有极小差异
  * （服务器下发的配方集合不同），服务端会按客户端选中的配方 id 重新算一遍才真正发放。
  */
+@SuppressWarnings("null")
 public final class PortableSalvage {
 
     private PortableSalvage() {}
@@ -239,7 +239,7 @@ public final class PortableSalvage {
     private static String signature(List<ItemStack> materials) {
         List<String> parts = new ArrayList<>(materials.size());
         for (ItemStack stack : materials) {
-            parts.add(BuiltInRegistries.ITEM.getKey(stack.getItem()) + "=" + stack.getCount());
+            parts.add(net.minecraftforge.registries.ForgeRegistries.ITEMS.getKey(stack.getItem()) + "=" + stack.getCount());
         }
         parts.sort(String::compareTo);
         return String.join(",", parts);

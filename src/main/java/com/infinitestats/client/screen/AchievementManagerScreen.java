@@ -1,5 +1,7 @@
 package com.infinitestats.client.screen;
 
+import net.minecraftforge.registries.ForgeRegistries;
+
 import com.infinitestats.compat.PinyinSearchBridge;
 import com.infinitestats.network.AchievementInfo;
 import com.infinitestats.network.AchievementPackets.BatchAdvancementPacket;
@@ -11,7 +13,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -91,6 +92,7 @@ public class AchievementManagerScreen extends PanelScreen {
     private static final int BG_ROW_COMPLETED_HOVER = 0x502D6A3E;
     private static final int BG_ROW_SELECTED = 0x7032406A;
     private static final int BG_ROW_SELECTED_HOVER = 0x80405A8E;
+    @SuppressWarnings("unused")
     private static final int BG_SEARCH = 0x80151520;
     private static final int BG_TAB = 0x40252535;
     private static final int BG_TAB_ACTIVE = 0x804A4A70;
@@ -1135,7 +1137,7 @@ public class AchievementManagerScreen extends PanelScreen {
         return iconCache.computeIfAbsent(itemId == null ? "" : itemId, key -> {
             ResourceLocation rl = ResourceLocation.tryParse(key);
             if (rl == null) return ItemStack.EMPTY;
-            Item item = BuiltInRegistries.ITEM.get(rl);
+            Item item = ForgeRegistries.ITEMS.getValue(rl);
             if (item == Items.AIR) return ItemStack.EMPTY;
             return new ItemStack(item);
         });

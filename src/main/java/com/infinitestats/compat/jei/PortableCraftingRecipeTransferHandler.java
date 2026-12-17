@@ -1,5 +1,6 @@
 package com.infinitestats.compat.jei;
 
+
 import com.infinitestats.crafting.PortableCraftingMenu;
 import com.infinitestats.menu.ModMenuTypes;
 import com.infinitestats.network.NetworkHandler;
@@ -71,7 +72,7 @@ public class PortableCraftingRecipeTransferHandler implements IRecipeTransferHan
             for (String id : networkItemIds) {
                 ResourceLocation rl = ResourceLocation.tryParse(id);
                 if (rl == null) continue;
-                net.minecraft.world.item.Item item = net.minecraft.core.registries.BuiltInRegistries.ITEM.get(rl);
+                net.minecraft.world.item.Item item = net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(rl);
                 if (item != null && ing.test(new ItemStack(item))) return true;
             }
         }
@@ -199,7 +200,7 @@ public class PortableCraftingRecipeTransferHandler implements IRecipeTransferHan
     }
 
     private static boolean isStorageTerminal(ItemStack stack) {
-        String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(
+        String id = net.minecraftforge.registries.ForgeRegistries.ITEMS.getKey(
                 stack.getItem()).toString();
         return id.contains(":wireless_")
                 || id.contains(":network_card")

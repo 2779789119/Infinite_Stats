@@ -8,7 +8,6 @@ import mezz.jei.api.registration.IGuiHandlerRegistration;
 import mezz.jei.api.registration.IRecipeTransferRegistration;
 import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.resources.ResourceLocation;
-import com.infinitestats.client.screen.ItemBagScreen;
 
 /**
  * JEI 集成：为随身工作台注册合成配方的一键转移（"+"按钮）。

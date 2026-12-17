@@ -14,7 +14,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
@@ -89,12 +88,14 @@ public class WaypointScreen extends PanelScreen {
     private String searchText = "";
     /** 0=名称升序，1=坐标 X 升序，2=维度优先。 */
     private int sortMode;
+    @SuppressWarnings("unused")
     private Button sortBtn;
     private String hoveredRowInfo;
 
     /** 右上角的「传送到私人维度」（在私人维度里时变成「返回主世界」）。 */
     private Button privateDimBtn;
     /** 右上角的「设置」占位按钮。 */
+    @SuppressWarnings("unused")
     private Button privateSettingsBtn;
     /** 上一次画按钮时是否在私人维度里 —— 变了才改文字，避免每 tick 重建 Component。 */
     private boolean privateInside;
@@ -366,6 +367,7 @@ public class WaypointScreen extends PanelScreen {
         playClickSound();
     }
 
+    @SuppressWarnings("unused")
     private List<String> sortedNames() {
         List<String> names = new ArrayList<>(currentWaypoints.keySet());
         names.sort(String::compareToIgnoreCase);

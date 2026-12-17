@@ -11,6 +11,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 /** 传送石碑列表同步（服务端 → 客户端）：写进静态字段供面板读取。 */
+@SuppressWarnings("null")
 public final class WaystoneListPacket {
 
     private final List<WaystoneEntry> waystones;

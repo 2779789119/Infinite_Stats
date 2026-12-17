@@ -4,6 +4,7 @@ import com.infinitestats.Config;
 import com.infinitestats.event.StatEventHandler;
 import com.infinitestats.network.NetworkHandler;
 import com.infinitestats.stats.PlayerStats;
+import com.infinitestats.stats.PlayerStatsProvider;
 import com.infinitestats.stats.StatCategory;
 import com.infinitestats.stats.StatType;
 import com.infinitestats.util.TeleportUtil;
@@ -20,11 +21,18 @@ import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraftforge.registries.ForgeRegistries;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 防御类属性处理器
@@ -61,6 +69,8 @@ public class DefenseHandler implements StatEffectHandler {
         if (!player.isDeadOrDying() && player.getHealth() > 0) {
             stats.setLastKnownHealth(player.getHealth());
         }
+        // 受击无敌帧延长：每 tick 校准一次，外部清零 / 改短时按自有到期时间补回
+        maintainInvulnFrames(player);
 
         // 掉出世界兜底：放在最前。等人受伤时往往已经在虚空底部，甚至已被原版移除，
         // 所以这里按坐标提前拉回（早于原版 -128 的掉出世界伤害）。
@@ -117,20 +127,85 @@ public class DefenseHandler implements StatEffectHandler {
     }
 
     /**
-     * 应用生命恢复（正=回血，负=扣血）
+     * 应用生命恢复（正=直接写入生命值，负=扣血）。
+     * <p>
+     * 正向恢复不走 {@code heal()} / {@code LivingHealEvent}，而是像真伤一样直接写血量
+     * （{@code setHealth} → 底层同步血量数据 → 反射字段兜底），避免被其它模组的治疗拦截 /
+     * 限疗削减；仍受最大生命值上限约束，并通过 {@link BanHealingHandler#runBypassed} 放行本模组禁疗。
      */
     private void applyHealthRegen(ServerPlayer player, PlayerStats stats) {
         float regen = stats.getStatValue(StatType.fromId("health_regen"));
         if (regen != 0 && player.getHealth() > 0) {
-            if (regen > 0 && player.getHealth() < player.getMaxHealth()) {
-                BanHealingHandler.runBypassed(() -> player.heal(regen));
-            } else if (regen < 0) {
+            if (regen > 0) {
+                healDirect(player, regen);
+            } else {
                 // 负回血 = 生命流失（不能通过回血类型伤害触发，直接扣血）
                 float damage = Math.min(-regen, player.getHealth() - 0.5f);
                 if (damage > 0) {
                     player.hurt(player.level().damageSources().magic(), damage);
                 }
             }
+        }
+    }
+
+    /**
+     * 本模组通用直接回血入口：不走 {@code heal()} / 治疗事件，直接把血量往上写。
+     * 生命恢复、生命偷取、范围吸血等回血效果统一走这里，避免被其它模组的治疗拦截 / 限疗削减；
+     * 仍受最大生命值上限约束，并自动在 {@link BanHealingHandler#runBypassed} 上下文执行。
+     */
+    public static boolean healDirect(ServerPlayer player, float amount) {
+        if (player == null || !(amount > 0.0f) || Float.isNaN(amount)) return false;
+        if (player.getHealth() <= 0.0f) return false;
+        float current = player.getHealth();
+        float max = player.getMaxHealth();
+        if (!(max > current)) return false;
+        double sum = (double) current + (double) sanitizeHealAmount(amount);
+        float target = (float) Math.min((double) max, sum >= Float.MAX_VALUE ? (double) Float.MAX_VALUE : sum);
+        if (!(target > current)) return false;
+        BanHealingHandler.runBypassed(() -> writeHealthDirect(player, target));
+        return player.getHealth() > current;
+    }
+
+    private static float sanitizeHealAmount(float amount) {
+        if (Float.isNaN(amount) || amount <= 0.0f) return 0.0f;
+        return Float.isInfinite(amount) ? Float.MAX_VALUE : amount;
+    }
+
+    /**
+     * 直接写血通道：{@code setHealth}（被单次限疗 / 减疗拦截时循环补写）→ 底层同步血量数据 →
+     * 多层反射兜底（{@link com.infinitestats.util.HealthWriteBypass}）。
+     * 只用于上调血量，写入目标由调用方负责。
+     */
+    private static void writeHealthDirect(LivingEntity target, float targetHealth) {
+        float slack = targetHealth - 1.0E-4f;
+        if (target.getHealth() >= slack) return;
+
+        // 1) setHealth（正常情况下一次到位；被拦截时循环补写，直到到位或不再有进展）
+        for (int i = 0; i < 32; i++) {
+            float before = target.getHealth();
+            try {
+                target.setHealth(targetHealth);
+            } catch (Throwable ignored) {
+                break;
+            }
+            if (target.getHealth() >= slack) return;
+            if (target.getHealth() <= before + 1.0E-4f) break;
+        }
+
+        // 2) 底层同步血量数据
+        try {
+            target.getEntityData().set(
+                    com.infinitestats.mixin.LivingEntityAccessor.infinitestats$healthAccessor(), targetHealth);
+        } catch (Throwable ignored) {
+            // 同步数据写入失败继续走反射
+        }
+        if (target.getHealth() >= slack) return;
+
+        // 3) 反射 / 同步项 / 血量接口 / 容器字段兜底
+        try {
+            com.infinitestats.util.HealthWriteBypass.tryWrite(target, targetHealth);
+        } catch (Throwable ignored) {
+            // 反射失败按未成功处理
         }
     }
 
@@ -361,7 +436,8 @@ public class DefenseHandler implements StatEffectHandler {
             // 复活后立刻再死（还会白白吃掉冷却）。
             float reviveHealth = Math.min(player.getMaxHealth(),
                     Math.max(1.0f, player.getMaxHealth() * Config.AUTO_REVIVE_HEALTH_PERCENT.get().floatValue()));
-            BanHealingHandler.setHealthBypassed(player, reviveHealth);
+            restoreHealth(player, reviveHealth);
+            stats.markDeathGuard(player.tickCount);
             player.setAirSupply(player.getMaxAirSupply());
             // 复活成功 = 死亡流程被拦下，零血兜底继续对这个实体生效
             stats.clearDeathStarted();
@@ -466,7 +542,7 @@ public class DefenseHandler implements StatEffectHandler {
 
         // 在虚空里往往已经掉到个位数血，拉回后不回血的话落地很容易被怪补刀
         float target = player.getMaxHealth() * Config.AUTO_REVIVE_HEALTH_PERCENT.get().floatValue();
-        BanHealingHandler.setHealthBypassed(player, Math.min(player.getMaxHealth(),
+        restoreHealth(player, Math.min(player.getMaxHealth(),
                 Math.max(player.getHealth(), Math.max(1.0f, target))));
         player.setAirSupply(player.getMaxAirSupply());
 
@@ -546,6 +622,19 @@ public class DefenseHandler implements StatEffectHandler {
     }
 
     /**
+     * 无敌硬锁判定：供 Mixin 的生存状态兜底使用，要求<b>服务端与客户端都能调用</b>
+     * （客户端属性快照会同步开关状态，见 {@code SyncStatsPacket}），因此这里不依赖 ServerPlayer。
+     * <p>
+     * 与 {@link #isInvincible(PlayerStats)} 的区别：这里不负责取消伤害（仍由事件层的防御链处理，
+     * 保证反伤 / 统计等照常走），只表示「这个玩家此刻的生存状态被锁定为始终满血、不可死亡」。
+     */
+    public static boolean isInvincibilityLocked(Player player) {
+        if (player == null) return false;
+        PlayerStats stats = player.getCapability(PlayerStatsProvider.PLAYER_STATS).orElse(null);
+        return stats != null && stats.isToggleActive("invincibility");
+    }
+
+    /**
      * 玩家此刻是否「本来就不该死」：无敌开关开启，或还在复活无敌窗口内。
      * <p>
      * 只收<b>没有冷却、没有消耗</b>的免死来源。自动复活挂在冷却上，塞进来会让死亡事件的
@@ -555,6 +644,18 @@ public class DefenseHandler implements StatEffectHandler {
      */
     public static boolean isDeathProtected(ServerPlayer player, PlayerStats stats) {
         return stats.isToggleActive("invincibility") || isReviveInvulnerable(player, stats);
+    }
+
+    /**
+     * 本 tick 是否刚由「原地复活」救回。
+     * <p>
+     * 供死亡事件最末层的复检使用：更晚执行的模组可能把 {@code LivingDeathEvent} 重新放行，
+     * 只要这一 tick 已经触发过原地复活，就必须再次钉死取消，且不重复消耗冷却。
+     */
+    public static boolean wasAutoRevivedThisTick(ServerPlayer player, PlayerStats stats) {
+        if (!stats.isToggleActive("auto_revive")) return false;
+        long now = player.level().getGameTime();
+        return now > 0L && stats.getLastReviveTime() == now;
     }
 
     /**
@@ -625,7 +726,13 @@ public class DefenseHandler implements StatEffectHandler {
     }
 
     /**
-     * 血量对账：捕获「绕过标准伤害事件链」的非致死掉血，并补一次闪避 / 格挡判定。
+     * 血量对账：捕获「绕过标准伤害事件链」的非致死掉血，并按防御链补齐应生效的部分：
+     * <ol>
+     *   <li>无敌 / 复活无敌窗口：整段回滚（与事件层口径一致）；</li>
+     *   <li>闪避 / 格挡：整段回滚（原有行为）；</li>
+     *   <li>伤害减免：按比例回补被减伤的部分。</li>
+     * </ol>
+     * 免疫类需要 DamageSource 才能判断，绕过事件链时拿不到来源，这里不做猜测。
      * <p>
      * 判定条件（缺一不可）：
      * <ul>
@@ -634,7 +741,7 @@ public class DefenseHandler implements StatEffectHandler {
      *       有事件时说明掉血由事件层处理，跳过（宁可漏，不误伤）；</li>
      *   <li>玩家未被移除、死亡流程未放行（{@link PlayerStats#isDeathStarted()}）—— 真死放行。</li>
      * </ul>
-     * 命中闪避 / 格挡时把血量恢复到快照并返回 true；调用方负责同步客户端。
+     * 命中任一条时把血量恢复并返回 true；调用方负责同步客户端。
      */
     public static boolean reconcileHealthBypass(ServerPlayer player, PlayerStats stats) {
         if (player.isRemoved() || stats.isDeathStarted()) return false;
@@ -645,12 +752,25 @@ public class DefenseHandler implements StatEffectHandler {
         if (nowHp >= prevHp - 0.01f) return false;
         if (stats.getLastDamageEventTick() == player.tickCount) return false;
 
-        byte avoid = tryAvoidSynthetic(player, stats);
+        float drop = prevHp - nowHp;
         com.infinitestats.util.diag.Diag.Trace trace = com.infinitestats.util.diag.Diag.trace(
                 "defense.health_reconcile", player.getName().getString(), "onPlayerTick", player.tickCount);
         trace.step("health_drop", true, "hp=" + prevHp + "->" + nowHp);
+
+        // 1) 无敌 / 复活无敌窗口：绕过事件链的掉血同样要回滚
+        if (isDeathProtected(player, stats)) {
+            restoreHealth(player, Math.min(player.getMaxHealth(), prevHp));
+            player.deathTime = 0;
+            trace.step("invincible", true, "restored=" + prevHp)
+                    .commit(com.infinitestats.util.diag.Outcome.PASS, "invincible_restored");
+            return true;
+        }
+
+        // 2) 闪避 / 格挡：整段回滚。本 tick 已经闪避/格挡成功过则直接复用（连带伤害同样生效）
+        byte avoid = avoidFromTickSuccess(player, stats);
+        if (avoid == AVOID_NONE) avoid = tryAvoidSynthetic(player, stats);
         if (avoid != AVOID_NONE) {
-            player.setHealth(Math.min(player.getMaxHealth(), prevHp));
+            restoreHealth(player, Math.min(player.getMaxHealth(), prevHp));
             player.deathTime = 0;
             player.displayClientMessage(
                     net.minecraft.network.chat.Component.translatable(avoid == AVOID_DODGE
@@ -660,9 +780,168 @@ public class DefenseHandler implements StatEffectHandler {
                     .commit(com.infinitestats.util.diag.Outcome.PASS);
             return true;
         }
+
+        // 3) 伤害减免：按比例回补被减伤的部分（向上取整到可存活血量，不超过最大生命）
+        float reducedDrop = applyDamageReduction(stats, drop);
+        if (Float.isFinite(reducedDrop) && reducedDrop < drop - 0.01f) {
+            float restore = Math.min(Math.max(0f, drop - reducedDrop), player.getMaxHealth() - nowHp);
+            if (restore > 0.01f) {
+                restoreHealth(player, nowHp + restore);
+                trace.step("damage_reduction", true, "drop=" + drop + "->" + reducedDrop)
+                        .commit(com.infinitestats.util.diag.Outcome.PASS, "reduction_restored");
+                return true;
+            }
+        }
+
         trace.step("avoid", false, "roll_not_triggered")
                 .commit(com.infinitestats.util.diag.Outcome.SKIP, "bypass_damage_applied");
         return false;
+    }
+
+    /**
+     * 恢复玩家血量（防御对账用）：走禁疗放行上下文，避免「无敌 / 闪避恢复」被自身禁疗拦掉；
+     * {@code setHealth} 被目标模组拦截时直接写底层同步数据，再不行走反射兜底。
+     *
+     * @return true = 恢复后血量确实大于 0
+     */
+    public static boolean restoreHealth(ServerPlayer player, float health) {
+        if (player == null || !Float.isFinite(health)) return false;
+        float current = player.getHealth();
+        float desired = Math.min(player.getMaxHealth(), Math.max(1.0f, health));
+        if (current > desired) desired = current;
+        if (desired > current + 1.0E-4f) {
+            final float targetHealth = desired;
+            BanHealingHandler.runBypassed(() -> writeHealthDirect(player, targetHealth));
+        }
+        boolean restored = player.getHealth() > 0.0f;
+        if (restored) {
+            player.deathTime = 0;
+            player.setAirSupply(player.getMaxAirSupply());
+        }
+        return restored;
+    }
+
+    /** 受击无敌帧延长的自有计时（世界游戏时间），存在玩家持久数据里。 */
+    private static final String INVULN_UNTIL_TAG = "infinitestats_invuln_until";
+
+    /** 受击后记录延长后的无敌帧到期时间（与 invulnerableTime 同步，但不受外部清零影响）。 */
+    public static void recordInvulnFrames(ServerPlayer player, int durationTicks) {
+        player.getPersistentData().putLong(INVULN_UNTIL_TAG,
+                player.level().getGameTime() + Math.max(0, durationTicks));
+    }
+
+    /**
+     * 恢复被外部清零 / 改短的受击无敌帧。
+     * <p>
+     * 部分模组会直接清 {@code invulnerableTime}（自己施法、强制连击等），
+     * 只依赖原版字段的「受击无敌帧延长」会被悄悄破坏。这里按自有到期时间把剩余帧补回，
+     * 让延长机制不依赖原版字段；剩余 ≤ 10 tick 时不补，保持原版「无敌帧结束」语义。
+     */
+    public static void maintainInvulnFrames(ServerPlayer player) {
+        long until = player.getPersistentData().getLong(INVULN_UNTIL_TAG);
+        if (until <= 0L) return;
+        long remaining = until - player.level().getGameTime();
+        if (remaining <= 0L) {
+            player.getPersistentData().remove(INVULN_UNTIL_TAG);
+            return;
+        }
+        if (remaining > 10L && player.invulnerableTime <= 10) {
+            player.invulnerableTime = (int) Math.min(Integer.MAX_VALUE, remaining);
+        }
+    }
+
+    private static final Map<Class<?>, List<Field>> INVULN_FIELD_CACHE = new ConcurrentHashMap<>();
+    private static final Map<Class<?>, List<Method[]>> INVULN_SETTER_CACHE = new ConcurrentHashMap<>();
+
+    /**
+     * 「取消无敌帧」开关的通用清理：除原版 {@code invulnerableTime} 外，把目标身上按命名可识别的
+     * 自定义无敌 / 命中冷却整数字段与 get/set 接口一并清零。纯通用反射，不针对任何具体模组。
+     */
+    public static void clearTargetInvulnerability(LivingEntity target) {
+        if (target == null) return;
+        target.invulnerableTime = 0;
+        try {
+            List<Field> fields = INVULN_FIELD_CACHE.computeIfAbsent(
+                    target.getClass(), DefenseHandler::findInvulnIntFields);
+            for (Field field : fields) {
+                try {
+                    if (field.getInt(target) != 0) field.setInt(target, 0);
+                } catch (Throwable ignored) {
+                    // 跳过不可写字段
+                }
+            }
+        } catch (Throwable ignored) {
+            // 反射异常不影响主流程
+        }
+        try {
+            List<Method[]> pairs = INVULN_SETTER_CACHE.computeIfAbsent(
+                    target.getClass(), DefenseHandler::findInvulnAccessorPairs);
+            for (Method[] pair : pairs) {
+                try {
+                    Object current = pair[0].invoke(target);
+                    if (current instanceof Integer value && value > 0) {
+                        pair[1].invoke(target, 0);
+                    }
+                } catch (Throwable ignored) {
+                    // 跳过调用失败的接口
+                }
+            }
+        } catch (Throwable ignored) {
+            // 反射异常不影响主流程
+        }
+    }
+
+    private static List<Field> findInvulnIntFields(Class<?> clazz) {
+        List<Field> out = new ArrayList<>();
+        for (Class<?> c = clazz; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Field field : c.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers()) || field.getType() != int.class) continue;
+                String name = field.getName().replace("_", "").replace("$", "").toLowerCase();
+                if (!(name.contains("invul") || name.contains("hitcooldown"))) continue;
+                try {
+                    field.setAccessible(true);
+                    out.add(field);
+                } catch (Throwable ignored) {
+                    // 跳过不可访问字段
+                }
+            }
+        }
+        return out;
+    }
+
+    private static List<Method[]> findInvulnAccessorPairs(Class<?> clazz) {
+        List<Method> getters = new ArrayList<>();
+        List<Method> setters = new ArrayList<>();
+        for (Class<?> c = clazz; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Method method : c.getDeclaredMethods()) {
+                if (Modifier.isStatic(method.getModifiers())) continue;
+                if (method.getParameterCount() == 0 && method.getReturnType() == int.class) {
+                    getters.add(method);
+                } else if (method.getParameterCount() == 1 && method.getParameterTypes()[0] == int.class) {
+                    setters.add(method);
+                }
+            }
+        }
+        List<Method[]> out = new ArrayList<>();
+        for (Method getter : getters) {
+            String name = getter.getName();
+            if (!name.startsWith("get") || name.length() <= 3) continue;
+            String lower = name.toLowerCase();
+            if (!(lower.contains("invul") || lower.contains("invulner") || lower.contains("hitcooldown"))) continue;
+            String wanted = "set" + name.substring(3);
+            for (Method setter : setters) {
+                if (!setter.getName().equals(wanted) && !setter.getName().endsWith(wanted)) continue;
+                try {
+                    getter.setAccessible(true);
+                    setter.setAccessible(true);
+                    out.add(new Method[]{getter, setter});
+                } catch (Throwable ignored) {
+                    // 跳过不可访问方法
+                }
+                break;
+            }
+        }
+        return out;
     }
 
     private static byte tryAvoid(ServerPlayer player, PlayerStats stats, Object key) {
@@ -715,14 +994,26 @@ public class DefenseHandler implements StatEffectHandler {
         // 但保留判断以免将来实现变化 / 其它实体路径漏标。
         if (player.getPose() == net.minecraft.world.entity.Pose.DYING) return false;
 
+        // 闪避 / 格挡兜底：绕过事件链直接把血量清零（没走 die）时也补一次判定；
+        // 本 tick 已经闪避/格挡成功过则直接复用。
+        byte avoid = avoidFromTickSuccess(player, stats);
+        if (avoid == AVOID_NONE) avoid = tryAvoidSynthetic(player, stats);
+
         float restore = stats.getLastKnownHealth();
         if (!(restore > 0) || !Float.isFinite(restore)) {
             restore = Math.max(1.0f, player.getMaxHealth() * 0.5f);
         }
-        BanHealingHandler.setHealthBypassed(player, Math.min(player.getMaxHealth(), Math.max(1.0f, restore)));
+        boolean restored = restoreHealth(player, Math.min(player.getMaxHealth(), Math.max(1.0f, restore)));
         player.deathTime = 0;
         player.setAirSupply(player.getMaxAirSupply());
-        return true;
+        if (restored) stats.markDeathGuard(player.tickCount);
+        if (avoid != AVOID_NONE) {
+            player.displayClientMessage(
+                    net.minecraft.network.chat.Component.translatable(avoid == AVOID_DODGE
+                            ? "message.infinitestats.dodged"
+                            : "message.infinitestats.blocked"), true);
+        }
+        return restored;
     }
 
     /**
@@ -733,23 +1024,45 @@ public class DefenseHandler implements StatEffectHandler {
      * 并取消死亡事件。
      * <p>
      * 与「自动复活」的区别：这一层不消耗复活冷却 —— 它挡的是「伤害」，不是「死亡」。
+     * 若本 tick 已经成功闪避 / 格挡过（同一次攻击引发的连带致死、直接扣血），直接复用该结果。
      *
      * @return {@link #AVOID_NONE} = 没拦住；否则已经恢复血量，调用方必须取消死亡事件
      */
     public static byte tryLethalAvoid(ServerPlayer player, PlayerStats stats,
                                       net.minecraft.world.damagesource.DamageSource source) {
-        byte result = tryAvoid(player, stats, source);
+        byte result = tryAvoidOrRecent(player, stats, source);
         if (result == AVOID_NONE) return AVOID_NONE;
 
         float restore = stats.getLastKnownHealth();
         if (!(restore > 0) || !Float.isFinite(restore)) restore = 1.0f;
-        BanHealingHandler.setHealthBypassed(player, Math.min(player.getMaxHealth(), Math.max(1.0f, restore)));
+        restoreHealth(player, Math.min(player.getMaxHealth(), Math.max(1.0f, restore)));
+        stats.markDeathGuard(player.tickCount);
         player.deathTime = 0;
         player.setAirSupply(player.getMaxAirSupply());
         player.fallDistance = 0;
         // 这一击被拦下了，死亡流程没有放行 —— 零血兜底仍然可以接管
         stats.clearDeathStarted();
         return result;
+    }
+
+    /**
+     * 闪避 / 格挡判定（覆盖更广）：先复用本 tick 已经成功的闪避 / 格挡结果，
+     * 没有才按本次来源去重判定。{@code key} 可以是 {@code DamageSource}（按直接来源去重）、
+     * 效果 / 事件对象等，为 {@code null} 时用独立键。
+     */
+    public static byte tryAvoidOrRecent(ServerPlayer player, PlayerStats stats, Object key) {
+        byte recent = avoidFromTickSuccess(player, stats);
+        if (recent != AVOID_NONE) return recent;
+        if (key instanceof net.minecraft.world.damagesource.DamageSource source) {
+            return tryAvoid(player, stats, source);
+        }
+        return tryAvoid(player, stats, key != null ? key : new Object());
+    }
+
+    /** 本 tick 是否已经成功闪避 / 格挡过（0 = 没有，1 = 闪避，2 = 格挡）。 */
+    public static byte avoidFromTickSuccess(ServerPlayer player, PlayerStats stats) {
+        byte result = stats.getAvoidSuccess(player.tickCount);
+        return (result == AVOID_DODGE || result == AVOID_BLOCK) ? result : AVOID_NONE;
     }
 
     /**
@@ -847,9 +1160,9 @@ public class DefenseHandler implements StatEffectHandler {
     /**
      * 闪避 / 格挡成功时的反伤：按 {@code damage_reflection} 比例把被挡下的这一击反弹给攻击者。
      * <p>
-     * 闪避 / 格挡会取消 {@code LivingAttackEvent}，后续 {@code LivingHurtEvent} 不会触发，
-     * 原反伤入口收不到这次攻击，所以在闪避 / 格挡判定成功处单独补一次。
-     * 基数取本次攻击的原始伤害（{@code LivingAttackEvent#getAmount()}），
+     * 闪避与格挡都会触发反伤。闪避 / 格挡会取消 {@code LivingAttackEvent}，后续
+     * {@code LivingHurtEvent} 不会触发，原反伤入口收不到这次攻击，所以在闪避 / 格挡判定成功处
+     * 单独补一次。基数取本次攻击的原始伤害（{@code LivingAttackEvent#getAmount()}），
      * 受 {@code Combat.damageReflectionCap} 上限钳制。
      *
      * @return true = 已对攻击者施加反伤
@@ -880,7 +1193,10 @@ public class DefenseHandler implements StatEffectHandler {
         if (!(reflectDmg > 0)) return false;
         REFLECTING.set(true);
         try {
-            attacker.hurt(player.level().damageSources().thorns(player), reflectDmg);
+            // 反伤走不可削减的直接结算：不再经过 hurt()，因此不会被对方的无敌帧、
+            // 护甲/减伤回调、保护附魔、模组护盾或单次伤害上限吞掉/削减；
+            // 击杀归属仍是反伤的玩家，非玩家目标照常走掉落/经验与强制收尾。
+            AttackHandler.applyUnavoidableTrueDamage(attacker, reflectDmg, player, AttackHandler.DAMAGE_REFLECTION);
             return true;
         } catch (Throwable ignored) {
             return false;

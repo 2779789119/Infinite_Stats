@@ -4,7 +4,6 @@ import com.infinitestats.Config;
 import com.infinitestats.InfiniteStats;
 import com.infinitestats.stats.PlayerStats;
 import com.infinitestats.stats.PlayerStatsProvider;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -36,6 +35,7 @@ import java.util.List;
  * 播放拾取音效、走统计 / 成就、把实体数量扣掉或删掉 —— 少了它，物品会一直跟着玩家闪。
  */
 @Mod.EventBusSubscriber(modid = InfiniteStats.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
+@SuppressWarnings("null")
 public final class ItemBagPickupHandler {
 
     private ItemBagPickupHandler() {
@@ -97,7 +97,7 @@ public final class ItemBagPickupHandler {
         List<? extends String> raw = Config.ITEM_BAG_PICKUP_BLACKLIST.get();
         if (raw == null || raw.isEmpty()) return false;
 
-        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        ResourceLocation id = net.minecraftforge.registries.ForgeRegistries.ITEMS.getKey(stack.getItem());
         String idStr = id != null ? id.toString() : null;
         List<TagKey<Item>> tags = null;
         for (String entry : raw) {

@@ -1,8 +1,9 @@
 package com.infinitestats.compat;
 
+import net.minecraftforge.registries.ForgeRegistries;
+
 import com.infinitestats.Config;
 import com.infinitestats.stats.PlayerStats;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -140,7 +141,7 @@ public final class AutoDeposit {
             ItemStack stack = inv.items.get(i);
             if (stack.isEmpty()) continue;
 
-            ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            ResourceLocation id = ForgeRegistries.ITEMS.getKey(stack.getItem());
             String idStr = id != null ? id.toString() : null;
             if (isProtected(stack, id, idStr, protectedStacks, idBlacklist, tagBlacklist)) continue;
             // 白 / 黑名单：由玩家在「自动入库过滤」界面维护（列表为空时不限制）

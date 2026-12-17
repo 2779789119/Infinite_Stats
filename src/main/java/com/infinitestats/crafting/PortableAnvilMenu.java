@@ -27,6 +27,7 @@ import net.minecraft.world.inventory.MenuType;
  * {@code access.execute(clearContainer)} 不会执行 —— 必须由本类自行补回输入槽物品，
  * 否则关界面时留在铁砧里的材料会凭空消失。
  */
+@SuppressWarnings("null")
 public class PortableAnvilMenu extends AnvilMenu {
 
     public PortableAnvilMenu(int windowId, Inventory inventory) {

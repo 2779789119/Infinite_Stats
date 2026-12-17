@@ -35,6 +35,7 @@ import java.util.UUID;
  * 收杆那次由原版负责战利品表、经验球、耐久损耗、{@code player.fishing} 清理与音效，
  * 抛竿那次负责生成浮标、消耗统计与音效 —— 不自己复刻任何一份逻辑，避免与其它钓鱼模组跑偏。
  */
+@SuppressWarnings("null")
 public final class AutoFish {
 
     private AutoFish() {

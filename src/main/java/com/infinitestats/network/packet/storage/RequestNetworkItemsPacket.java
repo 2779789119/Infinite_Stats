@@ -1,6 +1,5 @@
 package com.infinitestats.network.packet.storage;
 
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
@@ -8,7 +7,6 @@ import net.minecraftforge.network.NetworkEvent;
 import net.minecraftforge.network.PacketDistributor;
 import java.util.function.Supplier;
 import static com.infinitestats.network.NetworkHandler.CHANNEL;
-import java.util.*;
 
 // 熔炉「存入产物」包已拆成独立文件：network/c2s/FurnaceRSDepositPacket.java
 
@@ -35,7 +33,7 @@ public final class RequestNetworkItemsPacket {
             java.util.List<String> ids = new java.util.ArrayList<>();
             for (ItemStack s : items) {
                 if (!s.isEmpty()) ids.add(
-                        net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(
+                        net.minecraftforge.registries.ForgeRegistries.ITEMS.getKey(
                                 s.getItem()).toString());
             }
             CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),

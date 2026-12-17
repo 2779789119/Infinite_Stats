@@ -24,6 +24,8 @@ public final class BanHealingHandler {
 
     private static final String UNTIL_KEY = "infinitestats_ban_heal_until";
     private static final String LEVEL_KEY = "infinitestats_ban_heal_level";
+    /** 禁疗期间的血量对账基线（上次确认过的血量），用于兜底绕过 setHealth 的加血。 */
+    private static final String LAST_HEALTH_KEY = "infinitestats_ban_heal_last_hp";
 
     /** 本模组内部回血的放行深度标记（仅服务端线程使用）。 */
     private static final ThreadLocal<Integer> BYPASS_DEPTH = ThreadLocal.withInitial(() -> 0);
@@ -83,6 +85,7 @@ public final class BanHealingHandler {
             CompoundTag tag = target.getPersistentData();
             tag.putLong(UNTIL_KEY, until);
             tag.putInt(LEVEL_KEY, Math.max(1, level));
+            tag.putFloat(LAST_HEALTH_KEY, target.getHealth());
 
             Diag.Trace trace = Diag.trace("ban_healing", target.getName().getString(), "apply");
             if (!trace.isNoop()) {
@@ -102,7 +105,56 @@ public final class BanHealingHandler {
         if (tag.contains(UNTIL_KEY)) {
             tag.remove(UNTIL_KEY);
             tag.remove(LEVEL_KEY);
+            tag.remove(LAST_HEALTH_KEY);
         }
+    }
+
+    /**
+     * 每 tick 血量对账：兜底「绕过 setHealth 的加血」（直接写同步数据 / 反射写字段）。
+     * <p>
+     * 正常治疗走 {@code heal} → {@code LivingHealEvent} 与 {@code setHealth} 已被拦截，
+     * 这里只处理剩下的实现：禁疗期间血量比上次基线高，就写回基线。
+     * 非禁疗目标在第一行快速返回，不产生额外分配。
+     */
+    public static void guardHealthGain(LivingEntity target) {
+        if (target == null || bypassed()) return;
+        if (!(target.level() instanceof ServerLevel levelRef)) return;
+        CompoundTag tag = target.getPersistentData();
+        long until = tag.getLong(UNTIL_KEY);
+        if (until <= 0L) return;
+        if (levelRef.getGameTime() >= until) {
+            tag.remove(UNTIL_KEY);
+            tag.remove(LEVEL_KEY);
+            tag.remove(LAST_HEALTH_KEY);
+            return;
+        }
+        if (target.isRemoved() || target.isDeadOrDying()) return;
+        float now = target.getHealth();
+        if (!Float.isFinite(now)) return;
+        if (!tag.contains(LAST_HEALTH_KEY)) {
+            tag.putFloat(LAST_HEALTH_KEY, now);
+            return;
+        }
+        float last = tag.getFloat(LAST_HEALTH_KEY);
+        if (now > last + 1.0E-4f) {
+            // 直接写同步数据 / 反射加血：setHealth 下调放行，被覆盖时再走底层写入兜底
+            target.setHealth(last);
+            if (target.getHealth() > last + 1.0E-4f) {
+                target.getEntityData().set(
+                        com.infinitestats.mixin.LivingEntityAccessor.infinitestats$healthAccessor(), last);
+                if (target.getHealth() > last + 1.0E-4f) {
+                    com.infinitestats.util.HealthWriteBypass.tryWrite(target, last);
+                }
+            }
+            now = target.getHealth();
+            Diag.Trace trace = Diag.trace("ban_healing", target.getName().getString(), "tick_guard");
+            if (!trace.isNoop()) {
+                trace.step("banned", true, "level=" + getBanLevel(target))
+                        .step("health_gain", Outcome.DENY, "hp=" + last + "->" + now)
+                        .commit(Outcome.DENY, "heal_blocked");
+            }
+        }
+        tag.putFloat(LAST_HEALTH_KEY, now);
     }
 
     /** 目标当前是否处于禁疗状态（仅服务端判定；客户端不拦截）。 */

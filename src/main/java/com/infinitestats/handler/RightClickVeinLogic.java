@@ -44,6 +44,7 @@ import java.util.function.Predicate;
  * 「方块匹配方式 / 单次方块数 / 搜索半径 / 斜向」约束，且只收「同一动作也处理得了」的方块，
  * 不会顺着连到已经处理过的方块上。
  */
+@SuppressWarnings("null")
 public final class RightClickVeinLogic {
 
     private RightClickVeinLogic() {}

@@ -27,6 +27,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  * 终端速度 = a·(1+bonus)·d/(1−d)，与原版成正比、线性、不发散。
  */
 @Mixin(Entity.class)
+@SuppressWarnings("null")
 public abstract class EntityMoveRelativeMixin {
 
     /**

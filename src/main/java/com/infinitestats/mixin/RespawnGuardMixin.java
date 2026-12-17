@@ -20,6 +20,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  * 每局死亡最多换一次复活，不影响原本的防瞬移语义；标记不会过继给重生后的新实体。
  */
 @Mixin(ServerGamePacketListenerImpl.class)
+@SuppressWarnings("null")
 public abstract class RespawnGuardMixin {
 
     private static final boolean DEBUG_DEATH = Boolean.getBoolean("infinitestats.debugDeath");

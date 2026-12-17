@@ -15,6 +15,7 @@ public final class FeatureRegistry {
 
     static {
         register("true_damage", "真实伤害", "攻击");
+        register("reduce_max_health", "攻击削减生命上限", "攻击");
         register("ban_healing", "禁疗", "攻击");
         register("defense.chain", "受击防御链", "防御");
         register("defense.health_reconcile", "绕过事件链掉血拦截", "防御");

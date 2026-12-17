@@ -1,5 +1,7 @@
 package com.infinitestats.client.screen;
 
+import net.minecraftforge.registries.ForgeRegistries;
+
 import com.infinitestats.crafting.PortableInfuser;
 import com.infinitestats.crafting.PortableInfuserMenu;
 import com.infinitestats.network.NetworkHandler;
@@ -13,7 +15,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
@@ -297,7 +298,7 @@ public class PortableInfuserScreen extends AbstractContainerScreen<PortableInfus
     private String itemId() {
         ItemStack item = inputItem();
         if (item.isEmpty()) return "";
-        ResourceLocation id = BuiltInRegistries.ITEM.getKey(item.getItem());
+        ResourceLocation id = ForgeRegistries.ITEMS.getKey(item.getItem());
         return id == null ? "" : id.toString();
     }
 
@@ -815,7 +816,7 @@ public class PortableInfuserScreen extends AbstractContainerScreen<PortableInfus
 
     /** 该附魔的效果描述（Enchantment Descriptions 的约定键），取不到时返回 null。 */
     private static String descriptionOf(Enchantment enchantment) {
-        ResourceLocation id = BuiltInRegistries.ENCHANTMENT.getKey(enchantment);
+        ResourceLocation id = ForgeRegistries.ENCHANTMENTS.getKey(enchantment);
         return id == null ? null : ItemEditorScreen.enchantDescription(id);
     }
 }

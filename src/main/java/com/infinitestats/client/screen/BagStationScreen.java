@@ -116,6 +116,7 @@ public final class BagStationScreen extends PanelScreen implements MenuAccess<Ab
 
     // ===== 配色（与 ItemBagScreen 同源） =====
     private static final int BG = 0xF01A1A2E;
+    @SuppressWarnings("unused")
     private static final int BG_HEADER = 0xFF1E293B;
     private static final int LINE = 0xFF2E3A52;
     private static final int ACCENT = 0xFF4ADE80;

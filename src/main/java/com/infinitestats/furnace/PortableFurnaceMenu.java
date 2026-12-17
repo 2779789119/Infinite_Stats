@@ -1,7 +1,6 @@
 package com.infinitestats.furnace;
 
 import com.infinitestats.menu.ModMenuTypes;
-import com.infinitestats.network.NetworkHandler;
 import com.infinitestats.Config;
 import com.infinitestats.stats.PlayerStats;
 import com.infinitestats.stats.PlayerStatsProvider;
@@ -237,6 +236,7 @@ public class PortableFurnaceMenu extends BulkStorageMenu {
         }
 
         /** 仅更新某槽数量（模板不变），供 shift 转移逻辑使用。 */
+        @SuppressWarnings("unused")
         void setAmountOnly(int index, long amount) {
             data.setAmountOnly(index, amount);
         }

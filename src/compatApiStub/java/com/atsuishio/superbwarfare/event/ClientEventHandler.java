@@ -25,6 +25,7 @@ package com.atsuishio.superbwarfare.event;
 public class ClientEventHandler {
 
     /** 每帧施加枪械后坐力，并衰减后坐力状态量。 */
+    @SuppressWarnings("unused")
     private void handleGunRecoil() {
         throw new UnsupportedOperationException("compile-time stub");
     }
@@ -35,6 +36,7 @@ public class ClientEventHandler {
     }
 
     /** 每帧把相机相关的静态偏移量施加到相机角度上。 */
+    @SuppressWarnings("unused")
     private void handlePlayerCamera(net.minecraftforge.client.event.ViewportEvent.ComputeCameraAngles event) {
         throw new UnsupportedOperationException("compile-time stub");
     }

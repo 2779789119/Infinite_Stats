@@ -162,6 +162,7 @@ public final class ItemBagScreen extends PanelScreen
     private static final int RAIL_GAP = 1;
     private static final int RAIL_CELL_W = (RAIL_W - RAIL_GAP) / RAIL_COLS;
     private static final int RAIL_CELL_H = 20;
+    @SuppressWarnings("unused")
     private static final int RAIL_ROWS = 6;
 
     private static final int TOOL_DEPOSIT = 1;
@@ -1834,6 +1835,7 @@ public final class ItemBagScreen extends PanelScreen
     }
 
     /** 显示槽位 → Inventory 下标：上三行是主背包 9..35，最后一行是快捷栏 0..8。 */
+    @SuppressWarnings("unused")
     private static int invIndexOf(int displaySlot) {
         return displaySlot < 27 ? displaySlot + 9 : displaySlot - 27;
     }

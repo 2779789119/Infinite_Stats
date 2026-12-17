@@ -8,12 +8,10 @@ import com.infinitestats.stats.PlayerStatsProvider;
 import net.minecraft.client.gui.components.EditBox;
 import com.infinitestats.stats.StatCategory;
 import com.infinitestats.stats.StatType;
-import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -112,7 +110,9 @@ public class StatsScreen extends PanelScreen {
     private int addAmountIndex; // 0..4 → x1,x10,x100,x1000,x10000
     private boolean maxMode; // true=一次加满
     private boolean scrollbarDragging;
+    @SuppressWarnings("unused")
     private int scrollbarDragStartY;
+    @SuppressWarnings("unused")
     private int scrollbarDragStartOffset;
 
     /** 上次播放 click 音效的 tick 数（避免重复） */
@@ -179,6 +179,7 @@ public class StatsScreen extends PanelScreen {
         icon("damage_reflection", Items.SHIELD);
         icon("execute", Items.WITHER_SKELETON_SKULL);
         icon("true_damage", Items.NETHERITE_AXE);
+        icon("ban_healing", Items.FERMENTED_SPIDER_EYE);
         icon("reduce_max_health", Items.WITHER_ROSE);
         icon("scope_attack", Items.TRIDENT);
         icon("repulsion", Items.SLIME_BALL);
@@ -243,6 +244,7 @@ public class StatsScreen extends PanelScreen {
         icon("double_loot", Items.CHEST_MINECART);
         icon("extra_loot_slot", Items.BUNDLE);
         icon("mining_level", Items.NETHERITE_PICKAXE);
+        icon("unbreakable_mining", Items.BEDROCK);
         icon("entity_reach", Items.LEAD);
         icon("crafting_bonus", Items.CRAFTING_TABLE);
         icon("bow_draw_speed", Items.CROSSBOW);
@@ -372,6 +374,7 @@ public class StatsScreen extends PanelScreen {
     }
 
     private static final int SEARCH_BAR_H = 16;
+    @SuppressWarnings("unused")
     private static final int STAR_BTN_SIZE = 12;
 
     /**
@@ -1158,7 +1161,6 @@ public class StatsScreen extends PanelScreen {
 
         List<StatType> stats = categoryStats.get(selectedCategory);
         if (stats == null) return;
-
         int cardWidth = GUI_WIDTH - SCROLLBAR_W - 16;
 
         for (int i = 0; i < MAX_VISIBLE; i++) {
@@ -1294,7 +1296,6 @@ public class StatsScreen extends PanelScreen {
 
         List<StatType> stats = categoryStats.get(selectedCategory);
         if (stats == null || stats.isEmpty()) return;
-
         int cardWidth = GUI_WIDTH - SCROLLBAR_W - 16;
 
         for (int i = 0; i < MAX_VISIBLE; i++) {
@@ -1312,7 +1313,6 @@ public class StatsScreen extends PanelScreen {
 
     private void renderExternalStatCards(GuiGraphics g, int l, int t, int mouseX, int mouseY) {
         if (externalDisplayList.isEmpty()) return;
-
         int cardWidth = GUI_WIDTH - SCROLLBAR_W - 16;
 
         for (int i = 0; i < MAX_VISIBLE; i++) {
@@ -1878,7 +1878,6 @@ public class StatsScreen extends PanelScreen {
      * 检测是否点击了属性卡片的收藏星标
      */
     private boolean handleStarClick(int px, int py) {
-        int cardWidth = GUI_WIDTH - SCROLLBAR_W - 16;
         int starRight = 4 + font.width("\u2605");
 
         for (int i = 0; i < MAX_VISIBLE; i++) {

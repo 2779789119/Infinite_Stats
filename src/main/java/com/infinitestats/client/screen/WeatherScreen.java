@@ -7,7 +7,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
@@ -38,6 +37,7 @@ public class WeatherScreen extends PanelScreen {
 
     private static final int BG_PANEL = 0xE81A1A2E;
     private static final int TEXT_GOLD = 0xFFFFD166;
+    @SuppressWarnings("unused")
     private static final int TEXT_LABEL = 0xFFCBD5E1;
     private static final int TEXT_HINT = 0xFF64748B;
     private static final int TEXT_ACTIVE = 0xFF4ADE80;

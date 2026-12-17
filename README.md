@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | **Mod ID** | `infinitestats` |
-| **当前版本** | 3.16.1 |
+| **当前版本** | 3.17.2 |
 | **运行环境** | Minecraft `1.20.1` / Forge `47.3.0` 或更高 |
 | **前置模组** | 无 |
 | **联机** | 支持单人 / 多人服务器 |
@@ -22,7 +22,7 @@
 3. 按 **`P`** 打开属性面板，点击属性右侧的 `+` 加点
 4. 随时可以重置，点数**全额退还**
 
-属性分为 **攻击 / 防御 / 机动 / 功能** 四大类，共 **116 个**。安装其它模组后，它们注册的属性会自动收入「外部属性」分类，同样可以加点。
+属性分为 **攻击 / 防御 / 机动 / 功能** 四大类，共 **118 个**。安装其它模组后，它们注册的属性会自动收入「外部属性」分类，同样可以加点。
 
 等级**没有上限**，可以放心分配。
 
@@ -32,7 +32,7 @@
 
 ### 属性加点
 
-- **攻击**：攻击伤害 / 攻速、暴击率 / 暴击伤害、护甲穿透、击退、远程伤害、吸血、反伤、处决、真实伤害、范围攻击、多重射击、额外打击……
+- **攻击**：攻击伤害 / 攻速、暴击率 / 暴击伤害、护甲穿透、击退、远程伤害、吸血、反伤、处决、真实伤害、禁疗、范围攻击、多重射击、额外打击……
 - **防御**：最大生命、护甲、韧性、生命恢复、伤害减免、击退抗性、摔落抗性、格挡、闪避、受击无敌帧、吸收护盾、自动复活……
 - **机动**：移速、游泳速度、跳跃、多段跳、抬腿、飞行速度、爬梯加速……
 - **功能**：幸运、挖掘速度、掉落幸运、双倍战利品、合成加成、冷却缩减、修理量……
@@ -148,7 +148,7 @@
   删除 / 清空 / 重置 / 传送 / 切天气等破坏性操作统一为「2.5 秒内再点一次确认」，
   不弹窗、不暂停、不打断连续操作
 - **一键操作**：随身工具「全部解锁 / 全部关闭」、生物面板开关页「全开 / 全关」
-- **功能开关**：116 条属性可逐条关闭（每个玩家独立），关闭后从面板隐藏，对应功能入口一并消失
+- **功能开关**：118 条属性可逐条关闭（每个玩家独立），关闭后从面板隐藏，对应功能入口一并消失
 - **效果过滤**：黑名单模式「拦截勾选的效果」（需开启 `debuff_immunity` 开关），白名单模式「保护勾选的效果」——
   自然结束前不会被任何外力清除（其它模组、牛奶桶、`/effect clear`、本模组的清效果逻辑都算外力）。
   名单条目支持 `minecraft:poison`、`somemod:*`（整个模组的全部效果）、`#forge:effect_tag`（效果标签）、`*`（全部效果），
@@ -305,13 +305,13 @@
 - `assets/infinitestats/textures/gui/rs_grid.png`、`rs_icons.png`：来自 **Refined Storage**（MIT License，
   © Refined Mods），用于复刻其存储终端界面的外观；仅作界面贴图，不含任何 RS 代码逻辑。
 
-## 🧬 内置属性一览（共 116 个）
+## 🧬 内置属性一览（共 118 个）
 
 > 标 **[开关]** 的为功能型开关，激活后即时生效，可随时开启 / 关闭。
 
-### ⚔️ 攻击（22）
+### ⚔️ 攻击（23）
 
-`attack_damage` 攻击伤害 · `attack_speed` 攻击速度 · `crit_chance` 暴击率 · `crit_damage` 暴击伤害 · `armor_penetration` 护甲穿透 · `knockback_power` 击退力度 · `projectile_damage` 远程伤害 · `life_steal` 生命偷取 · `life_steal_aoe` 范围吸血 · `damage_reflection` 反伤 · `execute` 处决 · `true_damage` 真实伤害 · `reduce_max_health` 削弱最大生命 · `scope_attack` 范围攻击 · `repulsion` 斥力 · `infinite_arrows` **[开关]** 无限弓箭（弓 / 弩） · `infinite_ammo` **[开关]** 无限子弹 · `no_heat` **[开关]** 零热量 · `no_recoil` **[开关]** 无后坐力 · `multi_shot` 多重射击 · `extra_strike` 额外打击 · `attack_effect` **[开关]** 攻击附带效果
+`attack_damage` 攻击伤害 · `attack_speed` 攻击速度 · `crit_chance` 暴击率 · `crit_damage` 暴击伤害 · `armor_penetration` 护甲穿透 · `knockback_power` 击退力度 · `projectile_damage` 远程伤害 · `life_steal` 生命偷取 · `life_steal_aoe` 范围吸血 · `damage_reflection` 反伤 · `execute` 处决 · `true_damage` 真实伤害 · `ban_healing` **[开关]** 禁疗 · `reduce_max_health` 削弱最大生命 · `scope_attack` 范围攻击 · `repulsion` 斥力 · `infinite_arrows` **[开关]** 无限弓箭（弓 / 弩） · `infinite_ammo` **[开关]** 无限子弹 · `no_heat` **[开关]** 零热量 · `no_recoil` **[开关]** 无后坐力 · `multi_shot` 多重射击 · `extra_strike` 额外打击 · `attack_effect` **[开关]** 攻击附带效果
 
 ### 🛡️ 防御（18，含 1 隐藏）
 
@@ -321,12 +321,12 @@
 
 `movement_speed` 移动速度 · `swim_speed` 游泳速度 · `jump_height` 跳跃高度 · `multi_jump` N 段跳 · `step_height` 抬腿高度 · `auto_step` **[开关]** 自动抬腿 · `fly_speed` 飞行速度 · `fly` **[开关]** 飞行 · `elytra_boost` **[开关]** 鞘翅加速 · `elytra_speed` 鞘翅速度 · `climb_speed` 爬梯加速 · `no_fall_damage` **[开关]** 免摔落伤害
 
-### 🧰 功能（52 + 12 个随身工具）
+### 🧰 功能（53 + 12 个随身工具）
 
 > 12 个 `portable_*`「随身工具」属性统一在**随身工具面板**里用左键解锁 / 右键关闭，因此不再显示在属性面板；
 > `item_bag` 无尽背包同样能在随身工具面板里开关，但属性面板也会正常列出它。
 
-`item_bag` **[开关]** 无尽背包 · `luck` 幸运 · `mining_speed` 挖掘速度 · `mining_level` 挖掘等级 · `reach` 方块交互距离 · `entity_reach` 实体交互距离 · `xp_gain` 经验获取 · `loot_luck` 掉落幸运 · `double_loot` 双倍战利品 · `item_magnet` **[开关]** 物品磁铁 · `xp_magnet` **[开关]** 经验磁铁 · `auto_deposit` **[开关]** 自动入库 · `vein_miner` **[开关]** 连锁挖掘 · `ore_vision` **[开关]** 矿透 · `auto_smelt` **[开关]** 自动冶炼 · `auto_fish` **[开关]** 自动钓鱼 · `instant_bite` **[开关]** 立即咬钩 · `breed_no_cooldown` **[开关]** 繁殖无冷却 · `instant_grow` **[开关]** 一键长大 · `crafting_bonus` 合成加成 · `auto_repair` **[开关]** 无限耐久（耐久恒满且不消耗） · `use_speed` 使用速度 · `bow_draw_speed` 拉弓加速 · `cooldown_reduction` 冷却缩减 · `projectile_tracking` **[开关]** 弹射物追踪 · `no_invincibility_frames` **[开关]** 取消无敌帧 · `night_vision` **[开关]** 夜视 · `water_breathing` **[开关]** 水下呼吸 · `no_hunger` **[开关]** 免饥饿 · `no_thirst` **[开关]** 免口渴 · `no_temperature` **[开关]** 免体温 · `always_eat` **[开关]** 满饱食度进食 · `invisibility` **[开关]** 隐身 · `keep_inventory` **[开关]** 死亡不掉落 · `keep_xp` **[开关]** 死亡不掉经验 · `time_accel` **[开关]** 时间加速 · `time_accel_radius` 加速半径 · `cross_dimension_teleport` **[开关]** 跨维度传送 · `fixed_point_teleport` **[开关]** 定点传送 · `enchant_limit` **[开关]** 附魔上限突破 · `weather_control` **[开关]** 天气控制 · `chunk_loader` **[开关]** 区块强加载 · `entity_panel` **[开关]** 生物面板 · `trade_discount` 村民交易折扣 · `trade_restock` **[开关]** 交易即刻补货 · `anvil_cost` 铁砧经验减免 · `pe_auto_learn` **[开关]** PE 自动学习 · `infinite_energy` **[开关]** 无限能源（FE/RF） · `sbw_infinite_health` **[开关]** 无限载具血量 · `goety_infinite_soul` **[开关]** 无限灵魂能量 · `create_infinite_stress` **[开关]** 无限应力 · `infinite_mana` **[开关]** 无限魔力
+`item_bag` **[开关]** 无尽背包 · `luck` 幸运 · `mining_speed` 挖掘速度 · `mining_level` **[开关]** 万能采集 · `unbreakable_mining` **[开关]** 破限挖掘（挖掘基岩等不可破坏方块） · `reach` 方块交互距离 · `entity_reach` 实体交互距离 · `xp_gain` 经验获取 · `loot_luck` 掉落幸运 · `double_loot` 双倍战利品 · `item_magnet` **[开关]** 物品磁铁 · `xp_magnet` **[开关]** 经验磁铁 · `auto_deposit` **[开关]** 自动入库 · `vein_miner` **[开关]** 连锁挖掘 · `ore_vision` **[开关]** 矿透 · `auto_smelt` **[开关]** 自动冶炼 · `auto_fish` **[开关]** 自动钓鱼 · `instant_bite` **[开关]** 立即咬钩 · `breed_no_cooldown` **[开关]** 繁殖无冷却 · `instant_grow` **[开关]** 一键长大 · `crafting_bonus` 合成加成 · `auto_repair` **[开关]** 无限耐久（耐久恒满且不消耗） · `use_speed` 使用速度 · `bow_draw_speed` 拉弓加速 · `cooldown_reduction` 冷却缩减 · `projectile_tracking` **[开关]** 弹射物追踪 · `no_invincibility_frames` **[开关]** 取消无敌帧 · `night_vision` **[开关]** 夜视 · `water_breathing` **[开关]** 水下呼吸 · `no_hunger` **[开关]** 免饥饿 · `no_thirst` **[开关]** 免口渴 · `no_temperature` **[开关]** 免体温 · `always_eat` **[开关]** 满饱食度进食 · `invisibility` **[开关]** 隐身 · `keep_inventory` **[开关]** 死亡不掉落 · `keep_xp` **[开关]** 死亡不掉经验 · `time_accel` **[开关]** 时间加速 · `time_accel_radius` 加速半径 · `cross_dimension_teleport` **[开关]** 跨维度传送 · `fixed_point_teleport` **[开关]** 定点传送 · `enchant_limit` **[开关]** 附魔上限突破 · `weather_control` **[开关]** 天气控制 · `chunk_loader` **[开关]** 区块强加载 · `entity_panel` **[开关]** 生物面板 · `trade_discount` 村民交易折扣 · `trade_restock` **[开关]** 交易即刻补货 · `anvil_cost` 铁砧经验减免 · `pe_auto_learn` **[开关]** PE 自动学习 · `infinite_energy` **[开关]** 无限能源（FE/RF） · `sbw_infinite_health` **[开关]** 无限载具血量 · `goety_infinite_soul` **[开关]** 无限灵魂能量 · `create_infinite_stress` **[开关]** 无限应力 · `infinite_mana` **[开关]** 无限魔力
 
 ### 🌐 外部属性（动态）
 

@@ -8,7 +8,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
@@ -214,7 +213,9 @@ public class DebuffFilterScreen extends PanelScreen {
     private final List<int[]> catBtnRects = new ArrayList<>();
 
     private boolean scrollbarDragging;
+    @SuppressWarnings("unused")
     private int scrollbarDragStartY;
+    @SuppressWarnings("unused")
     private int scrollbarDragStartOffset;
 
     public DebuffFilterScreen() {

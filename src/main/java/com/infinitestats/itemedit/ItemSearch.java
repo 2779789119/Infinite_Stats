@@ -1,13 +1,13 @@
 package com.infinitestats.itemedit;
 
+import net.minecraftforge.registries.ForgeRegistries;
+
 import com.infinitestats.compat.PinyinSearchBridge;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraftforge.fml.ModList;
@@ -62,7 +62,7 @@ public final class ItemSearch {
 
     /** 物品所属模组的命名空间（tooltip 里显示来源用）。 */
     public static String namespaceOf(ItemStack stack) {
-        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        ResourceLocation id = ForgeRegistries.ITEMS.getKey(stack.getItem());
         return id == null ? "" : id.getNamespace();
     }
 
@@ -200,7 +200,7 @@ public final class ItemSearch {
     // ------------------------------------------------------------------
 
     private static boolean matchesMod(ItemStack stack, String needle) {
-        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        ResourceLocation id = ForgeRegistries.ITEMS.getKey(stack.getItem());
         if (id == null) return false;
         if (id.getNamespace().toLowerCase(Locale.ROOT).contains(needle)) return true;
         // 模组显示名（中文名也能搜）
@@ -271,7 +271,7 @@ public final class ItemSearch {
     private static boolean matchesText(ItemStack stack, String needle) {
         String name = stack.getHoverName().getString();
         if (PinyinSearchBridge.matches(name, needle)) return true;
-        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        ResourceLocation id = ForgeRegistries.ITEMS.getKey(stack.getItem());
         return id != null && id.toString().toLowerCase(Locale.ROOT).contains(needle);
     }
 }

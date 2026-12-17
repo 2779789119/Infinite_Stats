@@ -1,5 +1,6 @@
 package com.infinitestats.client;
 
+
 import com.infinitestats.bag.ItemBagProvider;
 import com.infinitestats.itemedit.ItemSort;
 import net.minecraft.world.item.ItemStack;
@@ -143,7 +144,7 @@ public final class ClientItemBag {
     }
 
     private static String timeKey(ItemStack stack) {
-        return net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem())
+        return net.minecraftforge.registries.ForgeRegistries.ITEMS.getKey(stack.getItem())
                 + ":" + (stack.getTag() == null ? "" : stack.getTag().toString());
     }
 

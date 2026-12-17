@@ -1,9 +1,10 @@
 package com.infinitestats.client.ui;
 
+import net.minecraftforge.registries.ForgeRegistries;
+
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.enchantment.Enchantment;
 
@@ -105,7 +106,7 @@ public final class InfuserPresets {
         Preset preset = new Preset();
         for (Map.Entry<Enchantment, Integer> entry : selection.entrySet()) {
             if (entry.getValue() == null || entry.getValue() <= 0) continue;
-            ResourceLocation id = BuiltInRegistries.ENCHANTMENT.getKey(entry.getKey());
+            ResourceLocation id = ForgeRegistries.ENCHANTMENTS.getKey(entry.getKey());
             if (id == null) continue;
             preset.levels.put(id.toString(), entry.getValue());
         }
@@ -129,7 +130,7 @@ public final class InfuserPresets {
     public static Enchantment resolve(String enchantmentId) {
         try {
             ResourceLocation id = ResourceLocation.tryParse(enchantmentId);
-            return id == null ? null : BuiltInRegistries.ENCHANTMENT.get(id);
+            return id == null ? null : ForgeRegistries.ENCHANTMENTS.getValue(id);
         } catch (Exception ignored) {
             return null;
         }

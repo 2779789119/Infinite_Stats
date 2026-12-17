@@ -1,5 +1,6 @@
 package com.infinitestats.bag;
 
+
 import com.infinitestats.Config;
 import com.infinitestats.compat.NetworkHandle;
 import com.infinitestats.compat.NetworkIO;
@@ -572,7 +573,7 @@ public final class ItemBagActions {
     }
 
     private static String timeKey(ItemStack stack) {
-        return net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem())
+        return net.minecraftforge.registries.ForgeRegistries.ITEMS.getKey(stack.getItem())
                 + ":" + (stack.getTag() == null ? "" : stack.getTag().toString());
     }
 

@@ -1,11 +1,12 @@
 package com.infinitestats.network.packet.crafting;
 
+import net.minecraftforge.registries.ForgeRegistries;
+
 import com.infinitestats.crafting.PortableGuis;
 import com.infinitestats.crafting.PortableInfuser;
 import com.infinitestats.crafting.PortableInfuserMenu;
 import com.infinitestats.stats.PlayerStats;
 import com.infinitestats.stats.PlayerStatsProvider;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -59,7 +60,7 @@ public final class InfuserActionPacket {
         List<ResourceLocation> ids = new ArrayList<>(selection.size());
         List<Integer> values = new ArrayList<>(selection.size());
         for (Map.Entry<Enchantment, Integer> entry : selection.entrySet()) {
-            ResourceLocation id = BuiltInRegistries.ENCHANTMENT.getKey(entry.getKey());
+            ResourceLocation id = ForgeRegistries.ENCHANTMENTS.getKey(entry.getKey());
             if (id == null) continue;
             ids.add(id);
             values.add(Math.max(0, entry.getValue()));
@@ -140,7 +141,7 @@ public final class InfuserActionPacket {
     private static Map<Enchantment, Integer> selectionOf(InfuserActionPacket msg) {
         Map<Enchantment, Integer> selection = new java.util.LinkedHashMap<>();
         for (int i = 0; i < msg.enchantmentIds.size() && i < msg.levels.size(); i++) {
-            Enchantment enchantment = BuiltInRegistries.ENCHANTMENT.get(msg.enchantmentIds.get(i));
+            Enchantment enchantment = ForgeRegistries.ENCHANTMENTS.getValue(msg.enchantmentIds.get(i));
             if (enchantment != null) {
                 selection.put(enchantment, msg.levels.get(i));
             }

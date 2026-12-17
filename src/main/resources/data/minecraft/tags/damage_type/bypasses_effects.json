@@ -1,6 +1,11 @@
 {
   "replace": false,
   "values": [
-    "infinitestats:direct_damage"
+    "infinitestats:direct_damage",
+    "infinitestats:true_damage",
+    "infinitestats:damage_reflection",
+    "infinitestats:execute",
+    "infinitestats:scope_attack",
+    "infinitestats:life_steal_aoe"
   ]
 }

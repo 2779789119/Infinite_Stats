@@ -63,10 +63,49 @@ public abstract class PlayerDieMixin {
         PlayerStats stats = player.getCapability(PlayerStatsProvider.PLAYER_STATS).resolve().orElse(null);
         if (stats == null) return;
 
+        // 无敌 / 复活无敌：任何路径的致死（真伤、强制扣血、第三方强制 die）都取消并恢复血量。
+        // 无敌直接回满；复活无敌窗口恢复到死亡前快照，避免窗口内被再次致死。
+        if (DefenseHandler.isDeathProtected(player, stats)) {
+            float restore = DefenseHandler.isInvincible(stats)
+                    ? player.getMaxHealth()
+                    : stats.getLastKnownHealth();
+            if (!(restore > 0) || !Float.isFinite(restore)) restore = player.getMaxHealth();
+            DefenseHandler.restoreHealth(player, Math.min(player.getMaxHealth(), Math.max(1.0f, restore)));
+            stats.markDeathGuard(player.tickCount);
+            player.deathTime = 0;
+            player.fallDistance = 0;
+            stats.clearDeathStarted();
+            NetworkHandler.syncToClient(player);
+            if (DEBUG_DEATH) {
+                System.out.println("[infinitestats] cancel lethal die for protected player: "
+                        + player.getName().getString() + " health=" + player.getHealth()
+                        + " source=" + source.getMsgId());
+            }
+            ci.cancel();
+            return;
+        }
+
         // 判定成功时内部已经把血量恢复到快照值，这里只需要终止死亡流程。
         if (DefenseHandler.tryLethalAvoid(player, stats, source) != DefenseHandler.AVOID_NONE) {
             ci.cancel();
             NetworkHandler.syncToClient(player);
+            return;
+        }
+
+        // 自动复活也放在 die 入口兜底：第三方绕过 LivingDeathEvent（直接调 die、跳过/取消死亡事件、
+        // 或用直接写血的方式结算击杀）时，挂在死亡事件上的自动复活收不到；任何死亡路径都会经过
+        // 这里，保证开了自动复活就一定能触发（按冷却消耗，不是无限复活）。
+        if (DefenseHandler.handleAutoRevive(player, stats)) {
+            player.displayClientMessage(
+                    net.minecraft.network.chat.Component.translatable("message.infinitestats.auto_revive"), true);
+            // 自动复活会清效果（removeAllEffects），把被清掉的 Utility 效果立即补回
+            com.infinitestats.handler.HandlerRegistry.loginAll(player, stats);
+            NetworkHandler.syncToClient(player);
+            if (DEBUG_DEATH) {
+                System.out.println("[infinitestats] auto-revive at die for player: "
+                        + player.getName().getString() + " source=" + source.getMsgId());
+            }
+            ci.cancel();
             return;
         }
 

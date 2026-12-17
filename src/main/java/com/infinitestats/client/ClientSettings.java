@@ -8,7 +8,6 @@ import net.minecraftforge.api.distmarker.OnlyIn;
 
 import java.io.*;
 import java.nio.file.Path;
-import com.infinitestats.itemedit.ItemSort;
 
 /**
  * 客户端设置 — 持久化保存面板/HUD 的位置和缩放

@@ -14,6 +14,7 @@ import net.minecraft.world.item.enchantment.Enchantment;
  * 1~10 继续用原版译文（跟随客户端语言），11~100 用罗马数字（与原版风格一致），再往上用阿拉伯数字
  * （罗马数字到这个量级会长得没法看）。
  */
+@SuppressWarnings("null")
 public final class EnchantText {
 
     /** 罗马数字的上限：再往上改用阿拉伯数字。 */

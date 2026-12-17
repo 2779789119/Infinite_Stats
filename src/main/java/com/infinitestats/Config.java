@@ -326,12 +326,8 @@ public final class Config {
     public static ForgeConfigSpec.DoubleValue LIFE_STEAL_CAP;
     /** 真伤基数是否取所有来源的最大值（原始快照 / 面板估算 / 事件数值）。 */
     public static ForgeConfigSpec.BooleanValue TRUE_DAMAGE_BASE_TAKE_MAX;
-    /** 真伤命中后是否对目标施加禁疗（独立功能开关）。 */
-    public static ForgeConfigSpec.BooleanValue TRUE_DAMAGE_BAN_HEALING;
-    /** 真伤禁疗时长（秒）。 */
-    public static ForgeConfigSpec.DoubleValue TRUE_DAMAGE_BAN_HEALING_DURATION;
-    /** 真伤禁疗等级（记录 / 显示用）。 */
-    public static ForgeConfigSpec.IntValue TRUE_DAMAGE_BAN_HEALING_LEVEL;
+    /** 禁疗（ban_healing 属性）命中后施加的持续时间（秒）。 */
+    public static ForgeConfigSpec.DoubleValue BAN_HEALING_DURATION;
     /** 闪避率上限（1.0 = 必定闪避）。 */
     public static ForgeConfigSpec.DoubleValue DODGE_CHANCE_CAP;
     /** 格挡率上限（1.0 = 必定格挡）。 */
@@ -352,8 +348,14 @@ public final class Config {
     public static ForgeConfigSpec.IntValue MAX_EXTRA_STRIKES;
     /** 「范围攻击」对周围敌人造成的伤害比例。 */
     public static ForgeConfigSpec.DoubleValue SCOPE_ATTACK_DAMAGE_RATIO;
-    /** 「处决」触发血量比例：目标血量低于该比例时追加处决伤害。 */
+    /** 「处决」触发血量比例：目标血量低于该比例时触发处决（斩杀或追加处决伤害）。 */
     public static ForgeConfigSpec.DoubleValue EXECUTE_THRESHOLD;
+    /** 「处决」对普通怪物的斩杀开关（关闭时改为追加处决伤害）。 */
+    public static ForgeConfigSpec.BooleanValue EXECUTE_KILL_MOBS;
+    /** 「处决」对 Boss 的斩杀开关（关闭时改为追加处决伤害）。 */
+    public static ForgeConfigSpec.BooleanValue EXECUTE_KILL_BOSSES;
+    /** 「处决」对玩家目标的斩杀开关（默认关闭，关闭时改为追加处决伤害）。 */
+    public static ForgeConfigSpec.BooleanValue EXECUTE_KILL_PLAYERS;
     /** 村民交易折扣上限（比例）。 */
     public static ForgeConfigSpec.DoubleValue VILLAGER_DISCOUNT_CAP;
     /** 冷却缩减上限（比例，1.0 = 可把冷却压到 0）。 */
@@ -844,17 +846,11 @@ public final class Config {
                 .comment("真实伤害的基数是否取所有可用来源的最大值（原始伤害快照 / 攻击者面板估算 / 事件数值）。",
                         "true（默认）= 取最大，被限伤 / 锁血压小的数值不会让真伤缩水；false = 只按旧口径取「快照与面板估算」的较大值。")
                 .define("trueDamageBaseTakeMax", true);
-        TRUE_DAMAGE_BAN_HEALING = builder
-                .comment("真实伤害命中后是否对目标施加「禁疗」（独立功能，默认开启）。",
-                        "开启后：被真伤命中的目标在持续时间内无法通过治疗 / 加血 / 增血恢复生命；",
-                        "本模组自身的回血、吸血、复活等不受限制。关闭则完全不施加禁疗。")
-                .define("trueDamageBanHealing", true);
-        TRUE_DAMAGE_BAN_HEALING_DURATION = builder
-                .comment("真伤禁疗的持续时间（秒）。默认 5 秒。")
-                .defineInRange("trueDamageBanHealingDuration", 5.0D, 0.1D, 3600.0D);
-        TRUE_DAMAGE_BAN_HEALING_LEVEL = builder
-                .comment("真伤禁疗的等级（记录 / 排查用，不做额外倍率）。默认 1。")
-                .defineInRange("trueDamageBanHealingLevel", 1, 1, 10);
+        BAN_HEALING_DURATION = builder
+                .comment("「禁疗」属性命中后施加的持续时间（秒）。默认 5 秒。",
+                        "开启方式：在属性面板给「禁疗」加点（投入 1 点解锁）；",
+                        "持续时间内目标无法被治疗 / 直接加血 / 增血，本模组自身的回血、吸血、复活不受限制。")
+                .defineInRange("banHealingDuration", 5.0D, 0.1D, 3600.0D);
         DODGE_CHANCE_CAP = builder
                 .comment("闪避率上限。默认 1.0 = 可以堆到必定闪避。")
                 .defineInRange("dodgeChanceCap", 1.0D, 0.0D, 1.0D);
@@ -886,8 +882,17 @@ public final class Config {
                 .comment("「范围攻击」对周围每个敌人造成的伤害占本次伤害的比例。默认 0.5。")
                 .defineInRange("scopeAttackDamageRatio", 0.5D, 0.0D, 10.0D);
         EXECUTE_THRESHOLD = builder
-                .comment("「处决」触发血量比例：目标当前血量低于最大血量的该比例时追加处决伤害。默认 0.3。")
+                .comment("「处决」触发血量比例：目标当前血量低于最大血量的该比例时触发处决。默认 0.3。")
                 .defineInRange("executeThreshold", 0.3D, 0.0D, 1.0D);
+        EXECUTE_KILL_MOBS = builder
+                .comment("「处决」触发时是否直接斩杀普通怪物（含动物与模组生物）。默认 true；关闭后改为追加基于已损失生命的处决伤害。")
+                .define("executeKillMobs", true);
+        EXECUTE_KILL_BOSSES = builder
+                .comment("「处决」触发时是否直接斩杀 Boss（末影龙 / 凋灵 / 监守者 / 远古守卫者）。默认 true；关闭后对 Boss 改为追加处决伤害。")
+                .define("executeKillBosses", true);
+        EXECUTE_KILL_PLAYERS = builder
+                .comment("「处决」触发时是否直接斩杀玩家目标。默认 false（PvP 时仍按旧的处决额外伤害结算，且尊重其防御链）。")
+                .define("executeKillPlayers", false);
         VILLAGER_DISCOUNT_CAP = builder
                 .comment("村民交易折扣上限（比例）。默认 0.9 = 最多便宜到原价的 10%。")
                 .defineInRange("villagerDiscountCap", 0.9D, 0.0D, 1.0D);

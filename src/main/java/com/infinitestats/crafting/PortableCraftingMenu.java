@@ -3,7 +3,6 @@ package com.infinitestats.crafting;
 import com.infinitestats.Config;
 import com.infinitestats.compat.PolymorphCompat;
 import com.infinitestats.menu.ModMenuTypes;
-import com.infinitestats.network.NetworkHandler;
 import com.infinitestats.stats.PlayerStats;
 import com.infinitestats.stats.PlayerStatsProvider;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
@@ -29,7 +28,6 @@ import com.infinitestats.compat.NetworkHandle;
 import com.infinitestats.compat.NetworkIO;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 
 /**
  * 随身工作台菜单（内置工作台属性）。

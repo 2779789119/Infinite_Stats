@@ -6,13 +6,11 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
 import net.minecraft.network.protocol.game.ClientboundChangeDifficultyPacket;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.BaseFireBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraft.resources.ResourceKey;
 import net.minecraftforge.event.ForgeEventFactory;
 
 import java.lang.reflect.Method;
@@ -125,6 +123,7 @@ public final class TeleportUtil {
     }
 
     /** 该位置能否让玩家站住：脚下是可站方块，脚部与头部两格是空的且不是危险方块。 */
+    @SuppressWarnings("deprecation")
     public static boolean isSafeStanding(ServerLevel level, BlockPos pos) {
         int minY = level.getMinBuildHeight();
         int maxY = level.getMaxBuildHeight() - 2;
@@ -138,6 +137,7 @@ public final class TeleportUtil {
     }
 
     /** 脚部 / 头部方块：不能有碰撞、不能有流体（水与岩浆都会让人受伤或掉下去）。 */
+    @SuppressWarnings("deprecation")
     private static boolean isPassable(BlockState state) {
         return state.getFluidState().isEmpty() && !state.blocksMotion() && !isHazard(state);
     }

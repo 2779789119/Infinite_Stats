@@ -12,6 +12,7 @@ import net.minecraft.world.item.ItemStack;
  * 仅作为设置界面，不含实际冶炼槽位；但会把玩家背包渲染为只读槽位，
  * 供玩家点击背包中的矿物直接加入优先列表。
  */
+@SuppressWarnings("null")
 public class FurnaceOrePriorityMenu extends AbstractContainerMenu {
 
     /** 玩家背包槽位在 GUI 内的坐标（与 FurnaceOrePriorityScreen 绘制位置一致）。 */

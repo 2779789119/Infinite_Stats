@@ -1,7 +1,8 @@
 package com.infinitestats.furnace;
 
+import net.minecraftforge.registries.ForgeRegistries;
+
 import net.minecraft.core.NonNullList;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
@@ -96,7 +97,7 @@ public class PlayerFurnaceData {
 
     /** 取某物品栈的物品注册名（用于优先顺序的匹配与持久化）。 */
     public static String idOf(ItemStack s) {
-        return BuiltInRegistries.ITEM.getKey(s.getItem()).toString();
+        return ForgeRegistries.ITEMS.getKey(s.getItem()).toString();
     }
 
     /** 返回当前矿石优先顺序（副本）。 */
@@ -111,7 +112,7 @@ public class PlayerFurnaceData {
         for (String id : ids) {
             if (id == null) continue;
             ResourceLocation rl = ResourceLocation.tryParse(id);
-            if (rl != null && BuiltInRegistries.ITEM.containsKey(rl)) {
+            if (rl != null && ForgeRegistries.ITEMS.containsKey(rl)) {
                 orePriority.add(id);
             }
         }

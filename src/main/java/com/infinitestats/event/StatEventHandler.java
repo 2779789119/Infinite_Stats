@@ -37,6 +37,10 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.Animal;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.entity.boss.wither.WitherBoss;
+import net.minecraft.world.entity.monster.ElderGuardian;
+import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
@@ -62,7 +66,6 @@ import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.common.TierSortingRegistry;
 import net.minecraftforge.registries.ForgeRegistries;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -239,15 +242,20 @@ public final class StatEventHandler {
     public static void onLivingDeathFinal(LivingDeathEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
-            if (!DefenseHandler.isDeathProtected(player, stats)) return;
+            // 除了无消耗的免死来源，还要覆盖「本 tick 刚触发过原地复活」的情况：
+            // 低优先级监听器可能把死亡事件重新放行，这里必须再钉死取消（不重复消耗冷却）。
+            if (!DefenseHandler.isDeathProtected(player, stats)
+                    && !DefenseHandler.wasAutoRevivedThisTick(player, stats)) return;
             // 先把「不许放行」这个结论钉死：HIGHEST 可能已经取消过，也可能被别人放行了
             event.setCanceled(true);
             // 血量已经 > 0 说明上一层已经恢复了（自动复活 / 致死格挡），不要覆盖它的结果
             if (player.getHealth() > 0.0F) return;
             float restore = stats.getLastKnownHealth();
             if (!(restore > 0) || !Float.isFinite(restore)) restore = 1.0f;
-            com.infinitestats.handler.BanHealingHandler.setHealthBypassed(player,
-                    Math.min(player.getMaxHealth(), Math.max(1.0f, restore)));
+            if (DefenseHandler.restoreHealth(player,
+                    Math.min(player.getMaxHealth(), Math.max(1.0f, restore)))) {
+                stats.markDeathGuard(player.tickCount);
+            }
             player.deathTime = 0;
             player.fallDistance = 0;
             stats.clearDeathStarted();
@@ -641,6 +649,7 @@ public final class StatEventHandler {
      * 所以一次命中只会 roll 一次。
      */
     @SubscribeEvent
+    @SuppressWarnings("removal")
     public static void onProjectileImpact(ProjectileImpactEvent event) {
         if (!(event.getRayTraceResult() instanceof EntityHitResult hit)) return;
         if (!(hit.getEntity() instanceof ServerPlayer player)) return;
@@ -677,6 +686,8 @@ public final class StatEventHandler {
         // 后面的 LivingHurt / LivingDamage 根本不会发生。这样「我方拦截」与第三方在伤害事件上
         // 的取消就彻底分开了：伤害事件里的取消一定是别人干的（见 onLivingHurt）。
         if (target instanceof ServerPlayer victim) {
+            // 受击无敌帧延长：被外部清零 / 改短的 invulnerableTime 在这里按自有到期时间补回
+            DefenseHandler.maintainInvulnFrames(victim);
             // 标记本 tick 走过标准伤害事件链（供 DefenseHandler.reconcileHealthBypass 判断）
             victim.getCapability(PlayerStatsProvider.PLAYER_STATS)
                     .ifPresent(stats -> stats.markDamageEventTick(victim.tickCount));
@@ -692,7 +703,7 @@ public final class StatEventHandler {
 
         attacker.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
             if (stats.isToggleActive("no_invincibility_frames")) {
-                target.invulnerableTime = 0;
+                DefenseHandler.clearTargetInvulnerability(target);
             }
         });
     }
@@ -734,9 +745,10 @@ public final class StatEventHandler {
         }
         trace.step("revive_invulnerable", true, "");
 
-        // 无敌：取消所有伤害
+        // 无敌：取消所有伤害，并在受击瞬间把血量补满（不再等 tick 回血间隔）
         boolean invincible = DefenseHandler.isInvincible(stats);
         if (invincible) {
+            DefenseHandler.applyInvincibilityTick(player, stats);
             trace.step("invincible", Outcome.DENY, "toggle_on").commit(Outcome.DENY, "invincible");
             return true;
         }
@@ -757,7 +769,7 @@ public final class StatEventHandler {
                     net.minecraft.network.chat.Component.translatable("message.infinitestats.dodged"),
                     true
             );
-            // 闪避成功也反伤：被挡下的这一击按伤害反射比例反弹给攻击者
+            // 闪避成功也反伤：被闪开 / 挡下的这一击按伤害反射比例反弹给攻击者
             boolean reflected = DefenseHandler.applyAvoidReflection(player, stats, incomingAmount, source);
             trace.step("avoid", Outcome.DENY, "dodged source=" + source.getMsgId())
                     .step("reflect", reflected, "base=" + incomingAmount)
@@ -805,7 +817,7 @@ public final class StatEventHandler {
 
         player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
             if (stats.isToggleActive("no_invincibility_frames")) {
-                target.invulnerableTime = 0;
+                DefenseHandler.clearTargetInvulnerability(target);
             }
         });
     }
@@ -893,6 +905,10 @@ public final class StatEventHandler {
                             .commit(Outcome.SKIP, "true_damage=0");
                 }
             }
+            // 攻击削减生命上限：近战命中已由本方法处理，LivingHurtEvent 的攻击分支会因
+            // meleeHandled 标记被跳过，必须在近战路径里补一次，否则该属性在近战下永不触发
+            // （目标拦下 hurt() 时 LivingHurtEvent 更是根本不触发）。
+            AttackHandler.applyReduceMaxHealth(player, stats, target);
         });
     }
 
@@ -969,7 +985,11 @@ public final class StatEventHandler {
         if (player.isUsingItem()) return;                  // 正在吃 / 拉弓：让原版流程自己走完
 
         ItemStack stack = event.getItemStack();
-        if (!stack.isEdible()) return;
+        if (!stack.isEdible()) {
+            // 原版不可食用，但可能是 ending_library 的组件食物（CONSUMABLE / FOOD 组件）
+            tryAlwaysEatComponentFood(event, player, stack);
+            return;
+        }
 
         FoodProperties food = stack.getFoodProperties(player);
         if (food == null || food.canAlwaysEat()) return;   // 原版满饱食度也能吃，交回原版
@@ -985,6 +1005,62 @@ public final class StatEventHandler {
         player.startUsingItem(event.getHand());
         event.setCanceled(true);
         event.setCancellationResult(InteractionResult.CONSUME);
+    }
+
+    /**
+     * 兼容 ending_library（终焉图书馆）的物品组件食物。
+     * <p>
+     * 这类物品没有原版 {@code FoodProperties}，{@code stack.isEdible()} 为 false；
+     * 右键使用由组件自己的 {@code CONSUMABLE} 接管，满饱食度时其 {@code canConsume} 会按
+     * {@code FOOD.can_always_eat} 拒绝。这里只在该场景下接管：直接开始使用，
+     * 结束消耗仍走组件自己的 {@code finishUsingItem}（扣物品、回饥饿、执行效果）。
+     * 不硬依赖该库：没有对应 NBT 组件时直接返回。
+     */
+    private static void tryAlwaysEatComponentFood(PlayerInteractEvent.RightClickItem event,
+                                                  Player player, ItemStack stack) {
+        CompoundTag components = getEndingLibraryComponents(stack);
+        if (components == null) return;
+        CompoundTag consumable = findEndingLibraryComponent(components, "consumable");
+        if (consumable == null) return;
+        float consumeSeconds = consumable.contains("consume_seconds")
+                ? consumable.getFloat("consume_seconds") : 1.6f;
+        // 0 秒消耗品（组件会立即完成）交回组件流程，避免这里直接开始使用却等不到结束
+        if (!(consumeSeconds > 0f) || (int) (consumeSeconds * 20.0f) <= 0) return;
+
+        // 组件自带的 can_always_eat=true 时满饱食度也能用，不需要插手
+        CompoundTag food = findEndingLibraryComponent(components, "food");
+        if (food != null && food.getBoolean("can_always_eat")) return;
+
+        if (!player.getCapability(PlayerStatsProvider.PLAYER_STATS)
+                .map(stats -> stats.isToggleActive("always_eat"))
+                .orElse(false)) {
+            return;
+        }
+        if (!isAlwaysEatAllowed(stack)) return;
+        if (!player.canEat(true)) return;
+
+        player.startUsingItem(event.getHand());
+        event.setCanceled(true);
+        event.setCancellationResult(InteractionResult.CONSUME);
+    }
+
+    /** ending_library 的组件数据存放在物品 NBT 的 {@code Component} 键下。 */
+    private static CompoundTag getEndingLibraryComponents(ItemStack stack) {
+        CompoundTag tag = stack.getTag();
+        if (tag == null) return null;
+        CompoundTag components = tag.getCompound("Component");
+        return components.isEmpty() ? null : components;
+    }
+
+    /** 按路径查找 ending_library 组件（键形如 {@code minecraft:consumable}，{@code !} 前缀是移除标记）。 */
+    private static CompoundTag findEndingLibraryComponent(CompoundTag components, String path) {
+        for (String key : components.getAllKeys()) {
+            if (key.startsWith("!")) continue;
+            if (key.equals(path) || key.endsWith(":" + path)) {
+                if (components.get(key) instanceof CompoundTag value) return value;
+            }
+        }
+        return null;
     }
 
     /** 「满饱食度进食」名单里的 {@code #标签} 解析结果缓存（标签不可变，可长期复用）。 */
@@ -1090,6 +1166,7 @@ public final class StatEventHandler {
      * 蓄力曲线、暴击阈值、力量 / 冲击 / 火矢附魔加成与弓的耐久损耗均与原版一致，
      * 保证「有箭」和「没箭」两种情况下手感相同。
      */
+    @SuppressWarnings("deprecation")
     private static void shootAmmoLessArrow(Player player, ItemStack bow, int charge, Level level) {
         // 实体只在服务端生成（客户端靠同步），否则一次射击会冒出两支箭
         if (level.isClientSide()) return;
@@ -1169,6 +1246,7 @@ public final class StatEventHandler {
      * NBT 格式直接沿用原版：{@code ChargedProjectiles} 是一个 ListTag，每项是一支箭的
      * {@code ItemStack.save()} 结果。整段不碰玩家背包，因此不会扣箭也不会凭空塞物品栏。
      */
+    @SuppressWarnings("deprecation")
     private static void loadVirtualArrows(ItemStack crossbow) {
         int count = EnchantmentHelper.getItemEnchantmentLevel(Enchantments.MULTISHOT, crossbow) > 0 ? 3 : 1;
 
@@ -1243,7 +1321,7 @@ public final class StatEventHandler {
             if (velocity.lengthSqr() < 1.0E-4) return;
 
             net.minecraft.resources.ResourceLocation typeId =
-                    net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(arrow.getType());
+                    net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKey(arrow.getType());
             if (typeId == null) return;
 
             CompoundTag tag = arrow.saveWithoutId(new CompoundTag());
@@ -1350,8 +1428,11 @@ public final class StatEventHandler {
             // 但真伤是独立结算，基数照算 —— 别家的闪避 / 无敌不能吞掉真伤。
             if (player != null && !ATTACK_BRANCH_ACTIVE.get()
                     && !AttackHandler.isDirectDamageSource(event.getSource())) {
-                player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats ->
-                        trueDamage[0] = AttackHandler.calculateProjectedTrueDamage(player, stats, event));
+                player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
+                    float projected = AttackHandler.calculateProjectedTrueDamage(player, stats, event);
+                    float execute = resolveExecuteDamage(stats, player, event.getEntity());
+                    trueDamage[0] = AttackHandler.sanitizeAmount(projected + execute);
+                });
             }
         }
         // 重入锁：次级受击（直接伤害）进入本方法时跳过攻击分支，彻底杜绝同步无限递归。
@@ -1387,17 +1468,9 @@ public final class StatEventHandler {
                 // 范围吸血（AOE 伤害部分）
                 AttackHandler.applyAoeLifeSteal(player, stats, amount, event.getEntity());
 
-                // 处决：对低血量目标额外伤害
-                float executeBonus = 0;
-                float executeDmg = stats.getStatValue(StatType.fromId("execute"));
-                if (executeDmg > 0) {
-                    LivingEntity target = event.getEntity();
-                    float hpPct = target.getHealth() / target.getMaxHealth();
-                    if (hpPct < Config.EXECUTE_THRESHOLD.get().floatValue()) {
-                        executeBonus = (1.0f - hpPct) * executeDmg * target.getMaxHealth();
-                        event.setAmount(event.getAmount() + executeBonus);
-                    }
-                }
+                // 处决：对低血量目标额外伤害。独立走真伤通道，不叠加进主伤害 ——
+                // 否则会被护甲 / 保护附魔 / 模组减伤 / 限伤削减，失去「处决」语义。
+                float executeBonus = resolveExecuteDamage(stats, player, event.getEntity());
 
                 // 真伤基数解析：按配置取所有可用来源的最大值，
                 // 避免被第三方限伤 / 锁血压小的数值让真伤缩水。
@@ -1405,8 +1478,10 @@ public final class StatEventHandler {
                 float baseBefore = rawBase > 0 ? rawBase : eventAmount;
                 float resolvedBase = AttackHandler.resolveTrueDamageBase(
                         player, event.getEntity(), event.getSource(), rawBase, eventAmount);
-                trueDamage[0] = AttackHandler.calculateTrueDamage(
-                        stats, resolvedBase * critMultiplier * projectileMultiplier + executeBonus);
+                trueDamage[0] = AttackHandler.sanitizeAmount(
+                        AttackHandler.calculateTrueDamage(
+                                stats, resolvedBase * critMultiplier * projectileMultiplier)
+                                + executeBonus);
                 debugTrueDamage("event target=" + event.getEntity().getName().getString()
                         + " rawSnapshot=" + rawBase + " eventAmount=" + eventAmount
                         + " base=" + baseBefore + "->" + resolvedBase
@@ -1445,7 +1520,7 @@ public final class StatEventHandler {
                 // 取消无敌帧：攻击非玩家实体时取消目标的受伤无敌帧，提高攻击频率
                 if (stats.isToggleActive("no_invincibility_frames")
                         && !(event.getEntity() instanceof ServerPlayer)) {
-                    event.getEntity().invulnerableTime = 0;
+                    DefenseHandler.clearTargetInvulnerability(event.getEntity());
                 }
             });
             }
@@ -1461,8 +1536,10 @@ public final class StatEventHandler {
         // 真伤兜底 hurt），保证每次真正命中的主伤害只施加一次。
         if (!mainDamageDenied && player != null
                 && !AttackHandler.isDirectDamageSource(event.getSource())) {
-            player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats ->
-                    AttackHandler.applyAttackEffects(player, stats, event.getEntity()));
+            player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
+                AttackHandler.applyAttackEffects(player, stats, event.getEntity());
+                AttackHandler.applyBanHealing(player, stats, event.getEntity());
+            });
         }
 
         // 玩家受伤：这里只做数值减免。命中判定（虚空脱困 / 复活无敌 / 无敌 / 免疫 / 闪避 / 格挡）
@@ -1475,6 +1552,8 @@ public final class StatEventHandler {
                 if (event.getSource().is(net.minecraft.tags.DamageTypeTags.BYPASSES_EFFECTS)) return;
 
                 float amount = event.getAmount();
+                // 反伤基数取本次攻击的原始伤害（减伤前），避免高减伤流派反伤被自己的减伤削弱
+                float rawIncoming = amount;
 
                 // 伤害减免
                 amount = DefenseHandler.applyDamageReduction(stats, amount);
@@ -1483,6 +1562,8 @@ public final class StatEventHandler {
                 boolean isFall = event.getSource() == hurtPlayer.level().damageSources().fall();
                 amount = DefenseHandler.applyFallDamageReduction(hurtPlayer, stats, amount, isFall);
                 if (amount <= 0) {
+                    // 数值减免到 0 仍算「被命中」：反伤照常触发
+                    reflectIncomingDamage(hurtPlayer, stats, rawIncoming, event.getSource());
                     event.setCanceled(true);
                     return;
                 }
@@ -1496,13 +1577,14 @@ public final class StatEventHandler {
                 float invulnBonus = stats.getStatValue(StatType.fromId("invuln_duration"));
                 if (invulnBonus > 0) {
                     int bonus = (int) Math.min(invulnBonus, 200);
-                    hurtPlayer.invulnerableTime = Math.max(hurtPlayer.invulnerableTime, 20 + bonus);
+                    int duration = 20 + bonus;
+                    hurtPlayer.invulnerableTime = Math.max(hurtPlayer.invulnerableTime, duration);
+                    // 自有到期时间：别的模组把 invulnerableTime 清零时，onLivingAttack 会按它补回
+                    DefenseHandler.recordInvulnFrames(hurtPlayer, duration);
                 }
 
-                // 伤害反射
-                if (event.getSource().getEntity() instanceof LivingEntity attacker) {
-                    DefenseHandler.applyDamageReflection(hurtPlayer, stats, event.getAmount(), attacker);
-                }
+                // 伤害反射（按原始伤害结算，与伤害减免无关）
+                reflectIncomingDamage(hurtPlayer, stats, rawIncoming, event.getSource());
             });
         }
         // 真伤与「事件是否取消」无关：第三方取消只影响主伤害，真伤照常落地。
@@ -1516,6 +1598,70 @@ public final class StatEventHandler {
             System.err.println("[infinitestats] StatEventHandler.onLivingHurt 抛出异常（已抑制，避免服务端崩溃）：");
             t.printStackTrace();
         }
+    }
+
+    /**
+     * 普通受击路径的伤害反射：按本次攻击的原始伤害（减伤前）反弹给攻击者。
+     * 只处理有明确攻击者（{@code source.getEntity()} 为其它 LivingEntity）的情况；
+     * 弹射物的 {@code getEntity()} 即射击者，因此弓箭 / 枪弹同样能反伤到射手。
+     */
+    private static void reflectIncomingDamage(ServerPlayer hurtPlayer, PlayerStats stats,
+                                             float rawIncoming, DamageSource source) {
+        if (source == null) return;
+        if (source.getEntity() instanceof LivingEntity attacker && attacker != hurtPlayer) {
+            DefenseHandler.applyDamageReflection(hurtPlayer, stats, rawIncoming, attacker);
+        }
+    }
+
+    /**
+     * 处决结算：目标血量低于阈值时优先按配置走「斩杀」，被门控拦下（关闭斩杀）时回退到
+     * 旧版的「基于已损失生命的额外伤害」（并入真伤通道）。
+     */
+    private static float resolveExecuteDamage(PlayerStats stats, ServerPlayer attacker, LivingEntity target) {
+        if (stats == null || attacker == null || target == null) return 0f;
+        float executeDmg = stats.getStatValue(StatType.fromId("execute"));
+        if (!(executeDmg > 0f) || Float.isNaN(executeDmg)) return 0f;
+        float maxHp = target.getMaxHealth();
+        if (!(maxHp > 0f)) return 0f;
+        float hpPct = target.getHealth() / maxHp;
+        if (Float.isNaN(hpPct) || !(hpPct < Config.EXECUTE_THRESHOLD.get().floatValue())) return 0f;
+        if (canExecuteKill(target)) {
+            AttackHandler.executeKill(attacker, target);
+            return 0f;
+        }
+        return calculateExecuteBonus(stats, target);
+    }
+
+    /** 处决斩杀门控：普通怪 / Boss / 玩家分别由配置开关控制。 */
+    private static boolean canExecuteKill(LivingEntity target) {
+        if (target instanceof ServerPlayer) return Config.EXECUTE_KILL_PLAYERS.get();
+        if (isBossEntity(target)) return Config.EXECUTE_KILL_BOSSES.get();
+        return Config.EXECUTE_KILL_MOBS.get();
+    }
+
+    /** Boss 判定：原版四大 Boss（模组 Boss 没有统一接口，按普通生物处理）。 */
+    private static boolean isBossEntity(LivingEntity target) {
+        return target instanceof EnderDragon || target instanceof WitherBoss
+                || target instanceof Warden || target instanceof ElderGuardian;
+    }
+
+    /**
+     * 处决额外伤害：目标血量低于阈值时按「损失血量比例 × 处决点数 × 最大生命」计算。
+     * <p>
+     * 结果并入真实伤害通道，不叠加进主伤害：护甲、保护附魔、模组减伤和单次伤害上限
+     * 都不再削减它。
+     */
+    private static float calculateExecuteBonus(PlayerStats stats, LivingEntity target) {
+        if (stats == null || target == null) return 0f;
+        float executeDmg = stats.getStatValue(StatType.fromId("execute"));
+        if (!(executeDmg > 0f) || Float.isNaN(executeDmg)) return 0f;
+        float maxHp = target.getMaxHealth();
+        if (!(maxHp > 0f)) return 0f;
+        float hpPct = target.getHealth() / maxHp;
+        if (Float.isNaN(hpPct) || !(hpPct < Config.EXECUTE_THRESHOLD.get().floatValue())) return 0f;
+        double raw = (double) (1.0f - hpPct) * executeDmg * maxHp;
+        if (Double.isNaN(raw) || raw <= 0.0) return 0f;
+        return (float) Math.min(Float.MAX_VALUE, raw);
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
@@ -1532,12 +1678,18 @@ public final class StatEventHandler {
         // 格挡兜底：个别实现会绕过 LivingAttackEvent 直接进 actuallyHurt，走到这里才第一次有机会判定。
         // 正常路径下攻击层已经判定过，这里命中缓存直接复用结果，不会重复 roll（否则格挡率虚高）。
         if (mainDamageResolved && event.getAmount() > 0 && event.getEntity() instanceof ServerPlayer blockedPlayer) {
-            byte avoid = blockedPlayer.getCapability(PlayerStatsProvider.PLAYER_STATS)
-                    .map(stats -> DefenseHandler.tryAvoid(blockedPlayer, stats, event.getSource()))
-                    .orElse(DefenseHandler.AVOID_NONE);
+            PlayerStats blockedStats = blockedPlayer.getCapability(PlayerStatsProvider.PLAYER_STATS).orElse(null);
+            byte avoid = blockedStats != null
+                    ? DefenseHandler.tryAvoidOrRecent(blockedPlayer, blockedStats, event.getSource())
+                    : DefenseHandler.AVOID_NONE;
             if (avoid != DefenseHandler.AVOID_NONE) {
+                float blockedAmount = event.getAmount();
                 event.setAmount(0);
                 event.setCanceled(true);
+                // 闪避 / 格挡成功都触发反伤
+                if (blockedStats != null) {
+                    DefenseHandler.applyAvoidReflection(blockedPlayer, blockedStats, blockedAmount, event.getSource());
+                }
                 blockedPlayer.displayClientMessage(
                         net.minecraft.network.chat.Component.translatable(avoid == DefenseHandler.AVOID_DODGE
                                 ? "message.infinitestats.dodged"
@@ -1612,6 +1764,8 @@ public final class StatEventHandler {
         // 后续模组取消伤害或提前返回时可能没有 LivingDamage；不将残余记录带入下一 tick。
         if (event.phase == TickEvent.Phase.END) {
             AttackHandler.clearPendingTrueDamage();
+            // 处决斩杀的延迟复查：上一 tick 被处决的目标若被复活类模组抓回，在这里补刀
+            AttackHandler.processPendingExecutions();
             MELEE_TRUE_DAMAGE_DONE.remove();
             // 中转站（RS ↔ BD）每秒刷新一次配对与两侧的物品视图
             StorageRelay.onServerTick();
@@ -1654,21 +1808,53 @@ public final class StatEventHandler {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
 
         player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
-            if (!stats.isToggleActive("debuff_immunity")) return;
-
-            String effectId = net.minecraftforge.registries.ForgeRegistries.MOB_EFFECTS
-                    .getKey(event.getEffectInstance().getEffect()).toString();
+            var instance = event.getEffectInstance();
+            if (instance == null || instance.getEffect() == null) return;
+            var effectKey = net.minecraftforge.registries.ForgeRegistries.MOB_EFFECTS
+                    .getKey(instance.getEffect());
+            String effectId = effectKey == null ? "" : effectKey.toString();
 
             // 绝不拦截本模组自己施加的效果（夜视/隐身/幸运等 Utility toggle）
             if (isOwnUtilityEffect(stats, effectId)) return;
 
-            if (stats.shouldBlockEffect(effectId)) {
+            if (stats.isToggleActive("debuff_immunity") && stats.shouldBlockEffect(effectId)) {
                 event.setResult(net.minecraftforge.eventbus.api.Event.Result.DENY);
                 if (DEBUG_EFFECTS) {
                     System.out.println("[InfiniteStats][Effects] DENY " + effectId
-                            + " (amplifier=" + event.getEffectInstance().getAmplifier()
-                            + ", duration=" + event.getEffectInstance().getDuration() + ")");
+                            + " (amplifier=" + instance.getAmplifier()
+                            + ", duration=" + instance.getDuration() + ")");
                 }
+                return;
+            }
+
+            // 闪避 / 格挡概率抵抗负面效果：不只是攻击伤害，负面效果同样按闪避率被闪开 / 格挡。
+            // 增益效果不拦；同 tick 已经成功闪避/格挡过时直接复用（连带效果一并挡掉）。
+            if (instance.getEffect().isBeneficial()) return;
+            byte avoid = DefenseHandler.tryAvoidOrRecent(player, stats, instance.getEffect());
+            if (avoid == DefenseHandler.AVOID_NONE) return;
+            event.setResult(net.minecraftforge.eventbus.api.Event.Result.DENY);
+            Diag.Trace trace = Diag.trace("defense.chain", player.getName().getString(),
+                    "MobEffectEvent", player.tickCount);
+            if (!trace.isNoop()) {
+                trace.step("avoid", Outcome.DENY, (avoid == DefenseHandler.AVOID_DODGE ? "dodged" : "blocked")
+                                + " effect=" + effectId)
+                        .commit(Outcome.DENY, avoid == DefenseHandler.AVOID_DODGE ? "dodged" : "blocked");
+            }
+        });
+    }
+
+    /**
+     * 闪避 / 格挡也能抵抗击退：被击退时按同样的概率取消击退，不只是攻击伤害。
+     * 同一 tick 已经闪避/格挡成功过（例如刚闪掉这次攻击）时直接复用结果，连击退一起免掉。
+     */
+    @SubscribeEvent
+    public static void onLivingKnockBack(net.minecraftforge.event.entity.living.LivingKnockBackEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        if (player.level().isClientSide) return;
+        player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
+            byte avoid = DefenseHandler.tryAvoidOrRecent(player, stats, event);
+            if (avoid != DefenseHandler.AVOID_NONE) {
+                event.setCanceled(true);
             }
         });
     }
@@ -1764,10 +1950,13 @@ public final class StatEventHandler {
         // 使用HandlerRegistry处理所有效果（含跳跃检测、被动经验，每玩家独立计数）
         player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
             try {
-                // 血量对账：捕获绕过标准伤害事件链的非致死掉血，补一次闪避 / 格挡判定。
+                // 血量对账：捕获绕过标准伤害事件链的非致死掉血，按防御链补齐无敌 / 闪避 / 格挡 / 减伤。
                 // 必须放在 HandlerRegistry.tickAll 之前 —— DefenseHandler.onTick 会在末尾把
                 // lastKnownHealth 快照更新为当前血量，之后再对账就看不到「上一 tick → 本 tick」的变化了。
-                DefenseHandler.reconcileHealthBypass(player, stats);
+                if (DefenseHandler.reconcileHealthBypass(player, stats)) {
+                    // 恢复了血量：立即同步客户端，避免客户端血条停在掉血后的数值
+                    NetworkHandler.requestStatsSync(player);
+                }
             } catch (Throwable t) {
                 t.printStackTrace();
             }
@@ -1844,6 +2033,7 @@ public final class StatEventHandler {
      * 否则本模组的加成可能被别的模组在更靠后的优先级里按原始速度覆盖掉。
      */
     @SubscribeEvent(priority = EventPriority.LOWEST)
+    @SuppressWarnings("deprecation")
     public static void onBreakSpeed(PlayerEvent.BreakSpeed event) {
         Player player = event.getEntity();
         player.getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
@@ -1905,27 +2095,38 @@ public final class StatEventHandler {
         if (event.canHarvest()) return;
 
         event.getEntity().getCapability(PlayerStatsProvider.PLAYER_STATS).ifPresent(stats -> {
-            int bonus = UtilityHandler.getMiningLevelBonus(stats);
-            if (bonus <= 0) return;
-
-            ItemStack tool = event.getEntity().getMainHandItem();
-            int toolIndex = getToolTierIndex(tool);
-
-            // 空手或手持非工具时，视为最低等级（索引 0），使挖掘等级加成能生效
-            if (toolIndex < 0) {
-                toolIndex = 0;
-            }
-
-            java.util.List<net.minecraft.world.item.Tier> sortedTiers =
-                    TierSortingRegistry.getSortedTiers();
-            int enhancedIndex = Math.min(toolIndex + bonus, sortedTiers.size() - 1);
-            if (enhancedIndex <= toolIndex) return;
-
-            net.minecraft.world.item.Tier enhancedTier = sortedTiers.get(enhancedIndex);
-            if (TierSortingRegistry.isCorrectTierForDrops(enhancedTier, event.getTargetBlock())) {
+            // 万能采集（开关）：激活后无视工具类型与挖掘等级，任何工具 / 空手均可正确采集
+            if (stats.isToggleActive("mining_level")) {
                 event.setCanHarvest(true);
             }
         });
+    }
+
+    /**
+     * 不可破坏方块（基岩 / 末地传送门框架 / 传送门 / 屏障 / 命令方块等，destroySpeed < 0）：
+     * 开启 {@code unbreakable_mining} 后，左键点击直接破坏并掉出方块自身。
+     * 客户端与服务端都会取消事件（客户端避免开始挖掘动画；服务端执行破坏与掉落）。
+     * 保护类模组若已取消该事件则直接跳过，不越过保护。
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onLeftClickUnbreakable(PlayerInteractEvent.LeftClickBlock event) {
+        if (event.isCanceled()) return;
+        Player player = event.getEntity();
+        if (player.isSpectator()) return;
+        BlockState state = event.getLevel().getBlockState(event.getPos());
+        if (state.isAir()) return;
+        if (state.getDestroySpeed(event.getLevel(), event.getPos()) >= 0) return;
+        PlayerStats stats = player.getCapability(PlayerStatsProvider.PLAYER_STATS).orElse(null);
+        if (stats == null || !stats.isToggleActive("unbreakable_mining")) return;
+        event.setCanceled(true);
+        if (event.getLevel() instanceof ServerLevel level && player instanceof ServerPlayer serverPlayer) {
+            ItemStack drop = new ItemStack(state.getBlock().asItem());
+            level.destroyBlock(event.getPos(), false, serverPlayer);
+            if (!drop.isEmpty()) {
+                net.minecraft.world.level.block.Block.popResource(level, event.getPos(), drop);
+            }
+            serverPlayer.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
+        }
     }
 
     /**

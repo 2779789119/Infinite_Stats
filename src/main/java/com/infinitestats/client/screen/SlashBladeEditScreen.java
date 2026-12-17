@@ -8,7 +8,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -94,6 +93,7 @@ public class SlashBladeEditScreen extends PanelScreen {
     private String origSa = "";
     private final List<String> origSe = new ArrayList<>();
 
+    @SuppressWarnings("unused")
     private EditBox killBox, soulBox, refineBox, saFilter, seFilter;
     private final List<int[]> saRects = new ArrayList<>();
     private final List<int[]> seRects = new ArrayList<>();

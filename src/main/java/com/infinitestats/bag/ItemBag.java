@@ -1,7 +1,8 @@
 package com.infinitestats.bag;
 
+import net.minecraftforge.registries.ForgeRegistries;
+
 import com.infinitestats.itemedit.ItemSort;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -236,7 +237,7 @@ public final class ItemBag {
         long amount = stack.getCount();
         if (amount <= 0) return 0;
 
-        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        ResourceLocation id = ForgeRegistries.ITEMS.getKey(stack.getItem());
         if (id == null) return amount;
 
         long now = nextStamp();
@@ -269,7 +270,7 @@ public final class ItemBag {
      */
     public long count(ItemStack template) {
         if (template == null || template.isEmpty()) return 0L;
-        ResourceLocation id = BuiltInRegistries.ITEM.getKey(template.getItem());
+        ResourceLocation id = ForgeRegistries.ITEMS.getKey(template.getItem());
         if (id == null) return 0L;
         List<Entry> list = buckets.get(id);
         if (list == null) return 0L;
@@ -291,7 +292,7 @@ public final class ItemBag {
      */
     public ItemStack extract(ItemStack template, long want) {
         if (template == null || template.isEmpty() || want <= 0) return ItemStack.EMPTY;
-        ResourceLocation id = BuiltInRegistries.ITEM.getKey(template.getItem());
+        ResourceLocation id = ForgeRegistries.ITEMS.getKey(template.getItem());
         if (id == null) return ItemStack.EMPTY;
         List<Entry> list = buckets.get(id);
         if (list == null) return ItemStack.EMPTY;
@@ -319,7 +320,7 @@ public final class ItemBag {
      */
     public ItemStack extractOnly(ItemStack template, long want) {
         if (template == null || template.isEmpty() || want <= 0) return ItemStack.EMPTY;
-        ResourceLocation id = BuiltInRegistries.ITEM.getKey(template.getItem());
+        ResourceLocation id = ForgeRegistries.ITEMS.getKey(template.getItem());
         if (id == null) return ItemStack.EMPTY;
         List<Entry> list = buckets.get(id);
         if (list == null || list.size() != 1) return ItemStack.EMPTY;
@@ -401,7 +402,7 @@ public final class ItemBag {
 
     private long timeOf(ItemStack stack, boolean inserted) {
         if (stack == null || stack.isEmpty()) return 0L;
-        ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        ResourceLocation id = ForgeRegistries.ITEMS.getKey(stack.getItem());
         if (id == null) return 0L;
         List<Entry> list = buckets.get(id);
         if (list == null) return 0L;
@@ -489,7 +490,7 @@ public final class ItemBag {
             if (modifiedAt <= 0) modifiedAt = insertedAt;
             lastStamp = Math.max(lastStamp, Math.max(insertedAt, modifiedAt));
 
-            ResourceLocation id = BuiltInRegistries.ITEM.getKey(proto.getItem());
+            ResourceLocation id = ForgeRegistries.ITEMS.getKey(proto.getItem());
             if (id == null) continue;
             List<Entry> existing = buckets.get(id);
             if (existing == null) {

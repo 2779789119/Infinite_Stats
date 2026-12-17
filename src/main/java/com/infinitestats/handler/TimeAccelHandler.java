@@ -2,13 +2,11 @@ package com.infinitestats.handler;
 
 import com.infinitestats.Config;
 import com.infinitestats.stats.PlayerStats;
-import com.infinitestats.stats.StatCategory;
 import com.infinitestats.stats.StatType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameRules;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityTicker;
@@ -17,7 +15,6 @@ import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 时间加速处理器
@@ -158,6 +155,7 @@ public class TimeAccelHandler implements StatEffectHandler {
      * 快照是复用的，所以必须跳过已被移除的方块实体 —— 前一个额外刻里
      * 漏斗 / 刷怪笼之类的逻辑可能已经把某个方块实体删掉了。
      */
+    @SuppressWarnings({"rawtypes", "unchecked"})
     private void tickBlockEntities(ServerLevel level, List<BlockEntity> blockEntities,
                                    BlockPos center, int radius) {
         if (blockEntities.isEmpty()) return;
@@ -178,7 +176,6 @@ public class TimeAccelHandler implements StatEffectHandler {
 
             BlockState state = be.getBlockState();
             if (state.getBlock() instanceof EntityBlock entityBlock) {
-                @SuppressWarnings("unchecked")
                 BlockEntityTicker ticker = entityBlock.getTicker(level, state, be.getType());
                 if (ticker != null) {
                     ticker.tick(level, bep, state, be);

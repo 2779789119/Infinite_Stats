@@ -24,6 +24,7 @@ import java.util.Set;
  * <p>读取走 {@link #get(MinecraftServer)}：静态缓存一份，避免每个 tick 都去翻 DataStorage；
  * 服务器停止时由事件层调 {@link #clear()} 清掉。</p>
  */
+@SuppressWarnings("null")
 public final class PrivateDimensionSettings extends SavedData {
 
     private static final String DATA_NAME = "infinitestats_private_settings";
