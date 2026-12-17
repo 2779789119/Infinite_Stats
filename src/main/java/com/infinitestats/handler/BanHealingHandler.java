@@ -200,6 +200,34 @@ public final class BanHealingHandler {
         }
     }
 
+    /**
+     * 同步血量写入侧拦截：禁疗期间直接拒绝绕过 {@code setHealth} 的「血量上调同步写入」
+     * （直接写同步数据 / 反射写字段等），不再只靠 tick 对账。
+     * <p>
+     * 以 {@link #LAST_HEALTH_KEY} 基线为准：高于基线才算加血；扣血、以及本模组
+     * 「写回基线」的修复写入都不会被挡。
+     */
+    public static boolean shouldBlockSyncedHealthGain(LivingEntity target, float newHealth) {
+        if (target == null || bypassed()) return false;
+        try {
+            if (!Float.isFinite(newHealth)) return false;
+            if (!isBanned(target)) return false;
+            CompoundTag tag = target.getPersistentData();
+            float baseline = tag.contains(LAST_HEALTH_KEY) ? tag.getFloat(LAST_HEALTH_KEY) : target.getHealth();
+            if (newHealth <= baseline + 1.0E-4f) return false;
+            Diag.Trace trace = Diag.trace("ban_healing", target.getName().getString(), "synced_write");
+            if (!trace.isNoop()) {
+                trace.step("banned", true, "level=" + getBanLevel(target))
+                        .step("health_gain", Outcome.DENY,
+                                "hp=" + baseline + "->" + newHealth)
+                        .commit(Outcome.DENY, "heal_blocked");
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     /** 治疗入口（LivingHealEvent）拦截判定：返回 true 表示这次治疗应被清零。 */
     public static boolean shouldBlockHeal(LivingEntity target, float amount) {
         if (bypassed()) return false;

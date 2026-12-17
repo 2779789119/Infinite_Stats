@@ -44,6 +44,7 @@ public final class Config {
     public static ForgeConfigSpec.IntValue AUTO_REVIVE_COOLDOWN;
     public static ForgeConfigSpec.DoubleValue AUTO_REVIVE_HEALTH_PERCENT;
     public static ForgeConfigSpec.IntValue AUTO_REVIVE_INVULN_SECONDS;
+    public static ForgeConfigSpec.IntValue RESPAWN_INVULN_SECONDS;
     public static ForgeConfigSpec.BooleanValue AUTO_REVIVE_REFILL_FOOD;
     public static ForgeConfigSpec.BooleanValue AUTO_REVIVE_CLEAR_DEBUFFS_ONLY;
     public static ForgeConfigSpec.BooleanValue AUTO_REVIVE_PREVENT_LETHAL;
@@ -469,6 +470,9 @@ public final class Config {
         AUTO_REVIVE_INVULN_SECONDS = builder
                 .comment("复活后获得的伤害免疫时间（秒），防止在原地（岩浆/敌群）立刻再次死亡。设为0则无免疫。")
                 .defineInRange("autoReviveInvulnSeconds", 3, 0, 60);
+        RESPAWN_INVULN_SECONDS = builder
+                .comment("死亡重生后获得的伤害免疫时间（秒），防止刚重生就被持续处决/场地伤害立刻再次杀死。设为0则无免疫。")
+                .defineInRange("respawnInvulnSeconds", 3, 0, 60);
         AUTO_REVIVE_REFILL_FOOD = builder
                 .comment("复活时是否把饥饿值与饱食度补满，避免复活后因饥饿立刻再次陷入险境。")
                 .define("autoReviveRefillFood", true);

@@ -1,12 +1,13 @@
 package com.infinitestats.mixin;
 
 import com.infinitestats.handler.AttackHandler;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.common.ForgeHooks;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
  * 真伤 {@code hurt()} 兜底的通用事件穿透。
@@ -18,29 +19,34 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  * 这里只在「本模组正在执行真伤兜底且伤害源就是 {@code infinitestats:true_damage}」时，
  * 把 Forge 事件处理后的伤害量还原为本模组钉住的应扣量；普通攻击、其它伤害类型以及
  * 没有钉住值时的行为完全不变。不针对任何具体模组的类名或字段。
+ * <p>
+ * 用 MixinExtras 的 {@code @WrapOperation} 而不是 {@code @Redirect}：{@code @Redirect}
+ * 对同一调用点只能有一个，别的模组（如 revelationfix）也重定向
+ * {@code ForgeHooks.onLivingDamage} 时会被跳过并导致它 Critical injection failure 启动崩溃；
+ * {@code @WrapOperation} 按后置顺序包在其外层，双方都能生效。
  */
 @Mixin(LivingEntity.class)
 public abstract class TrueDamageEventBypassMixin {
 
-    @Redirect(
+    @WrapOperation(
             method = "actuallyHurt(Lnet/minecraft/world/damagesource/DamageSource;F)V",
             at = @At(value = "INVOKE",
                     target = "Lnet/minecraftforge/common/ForgeHooks;onLivingHurt(Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/damagesource/DamageSource;F)F",
                     remap = false)
     )
-    private float infinitestats$forceTrueDamageHurt(LivingEntity self, DamageSource source, float amount) {
-        float result = ForgeHooks.onLivingHurt(self, source, amount);
+    private static float infinitestats$forceTrueDamageHurt(LivingEntity self, DamageSource source, float amount, Operation<Float> original) {
+        float result = original.call(self, source, amount);
         return infinitestats$pinnedOr(source, self, result);
     }
 
-    @Redirect(
+    @WrapOperation(
             method = "actuallyHurt(Lnet/minecraft/world/damagesource/DamageSource;F)V",
             at = @At(value = "INVOKE",
                     target = "Lnet/minecraftforge/common/ForgeHooks;onLivingDamage(Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/damagesource/DamageSource;F)F",
                     remap = false)
     )
-    private float infinitestats$forceTrueDamageDamage(LivingEntity self, DamageSource source, float amount) {
-        float result = ForgeHooks.onLivingDamage(self, source, amount);
+    private static float infinitestats$forceTrueDamageDamage(LivingEntity self, DamageSource source, float amount, Operation<Float> original) {
+        float result = original.call(self, source, amount);
         return infinitestats$pinnedOr(source, self, result);
     }
 

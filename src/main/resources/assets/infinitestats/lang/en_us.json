@@ -1283,6 +1283,7 @@
   "config.infinitestats.AutoRevive.autoReviveCooldown": "Revive Cooldown (s)",
   "config.infinitestats.AutoRevive.autoReviveHealthPercent": "Revive Health %",
   "config.infinitestats.AutoRevive.autoReviveInvulnSeconds": "Revive Invuln (s)",
+  "config.infinitestats.AutoRevive.respawnInvulnSeconds": "Respawn Invuln (s)",
   "config.infinitestats.AutoRevive.autoReviveRefillFood": "Refill Food on Revive",
   "config.infinitestats.AutoRevive.autoReviveClearDebuffsOnly": "Clear Debuffs Only",
   "config.infinitestats.AutoRevive.autoRevivePreventLethal": "Block Lethal Damage",

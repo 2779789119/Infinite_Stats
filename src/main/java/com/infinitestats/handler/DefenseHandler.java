@@ -20,6 +20,7 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -647,6 +648,91 @@ public class DefenseHandler implements StatEffectHandler {
     }
 
     /**
+     * 强制干预（移除 / 重生 / 摘出 tick 与追踪）否决的宽限窗口（tick）。
+     * <p>
+     * 免死拦截（闪避 / 格挡 / 零血拉回）发生后的一小段时间里玩家仍视为受保护，
+     * 避免「刚把角色救回来，紧接着就被强制移除或强制重生」。
+     */
+    public static final long FORCED_VETO_GRACE_TICKS = 40L;
+
+    /**
+     * 统一的「生存受保护」判定：受保护期间，本模组不接受把玩家强行移除、强行重生，
+     * 也不接受把玩家从服务端 tick 集合或网络追踪里摘出去。
+     * <p>
+     * 覆盖：无敌开关、自动复活开关、复活无敌窗口、免死拦截后的宽限窗口。
+     * 以后新增免死来源只需要改这里一处，所有否决点自动生效。
+     */
+    public static boolean isSurvivalGuarded(ServerPlayer player, PlayerStats stats) {
+        if (player == null || stats == null) return false;
+        return stats.isToggleActive("invincibility")
+                || stats.isToggleActive("auto_revive")
+                || isReviveInvulnerable(player, stats)
+                || stats.isRecentDeathGuard(player.tickCount, FORCED_VETO_GRACE_TICKS);
+    }
+
+    /**
+     * 当前线程是否正在处理玩家从死亡界面主动发来的重生请求（{@code PERFORM_RESPAWN}）。
+     * <p>
+     * {@code handleClientCommand} 里玩家点重生按钮与第三方模组直接调用 {@code PlayerList#respawn}
+     * 走的是同一个方法，{@code PlayerListRespawnMixin} 无法自己分辨调用者。这里由
+     * {@code RespawnGuardMixin} 在处理客户端重生包时打上服务端线程标记，让「玩家主动点重生」
+     * 这条路径免受强制干预否决 —— 否则客户端卡在死亡界面时，即便请求被放行到 {@code respawn}，
+     * 也会被当成外部强制重生而否决，界面依旧关不掉。
+     */
+    private static final ThreadLocal<ServerPlayer> CLIENT_RESPAWN_REQUEST = new ThreadLocal<>();
+
+    public static void markClientRespawnRequest(ServerPlayer player) {
+        if (player != null) CLIENT_RESPAWN_REQUEST.set(player);
+    }
+
+    public static void clearClientRespawnRequest() {
+        CLIENT_RESPAWN_REQUEST.remove();
+    }
+
+    public static boolean isClientRespawnRequest(ServerPlayer player) {
+        return player != null && CLIENT_RESPAWN_REQUEST.get() == player;
+    }
+
+    /**
+     * 是否应否决对 {@code entity} 的强制干预（强制移除 / 强制重生 / tick·追踪摘除 / 强制移除流程）。
+     * <p>
+     * 只拦仍在线、尚未进入正常移除流程、未走过真实死亡流程的受保护服务端玩家。
+     * 正常死亡重生、登出、切维度、区块卸载等路径在回调发生前实体已被标记 {@code isRemoved()}，
+     * 真实死亡流程则已标记 {@code isDeathStarted()}，都会在这里放行。
+     */
+    public static boolean shouldVetoForcedIntervention(Entity entity) {
+        if (!(entity instanceof ServerPlayer player)) return false;
+        if (player.level() == null || player.level().isClientSide) return false;
+        if (player.hasDisconnected() || player.isRemoved()) return false;
+        PlayerStats stats = player.getCapability(PlayerStatsProvider.PLAYER_STATS).resolve().orElse(null);
+        if (stats == null || stats.isDeathStarted()) return false;
+        return isSurvivalGuarded(player, stats);
+    }
+
+    /**
+     * 同步血量数据的写入侧防护（{@code SynchedEntityData#set} 调用）：
+     * <ul>
+     *   <li>无敌开启的玩家：拒绝把血量写成非满值（含 NaN / 负数），不再只靠 tick 末尾校准；</li>
+     *   <li>禁疗期间的目标：拒绝绕过 {@code setHealth} 的血量上调同步写入。</li>
+     * </ul>
+     * 扣血 / 致死写 0 一律放行。
+     */
+    public static boolean shouldBlockSyncedHealthWrite(LivingEntity target, float newHealth) {
+        if (target == null) return false;
+        try {
+            if (target instanceof Player player && isInvincibilityLocked(player)) {
+                float max = player.getMaxHealth();
+                if (!(max > 0.0F) || !Float.isFinite(max)) max = 20.0F;
+                // 含 NaN：!(newHealth >= max) 对 NaN 同样为 true
+                if (!(newHealth >= max)) return true;
+            }
+            return BanHealingHandler.shouldBlockSyncedHealthGain(target, newHealth);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
      * 本 tick 是否刚由「原地复活」救回。
      * <p>
      * 供死亡事件最末层的复检使用：更晚执行的模组可能把 {@code LivingDeathEvent} 重新放行，
@@ -983,8 +1069,12 @@ public class DefenseHandler implements StatEffectHandler {
     public static boolean preventZeroHealth(ServerPlayer player, PlayerStats stats) {
         if (player.isRemoved()) return false;
         if (player.getHealth() > 0) {
-            // 活着就不在死亡流程里（自动复活 / 第三方复活都会走到这里），顺手把标记清掉
-            stats.clearDeathStarted();
+            // 血量已恢复，不需要兜底。这里**不能**顺手 clearDeathStarted：
+            // 死亡包可能已经发给客户端（死亡界面已弹出），之后血量被外部回血/原地复活拉回正数时，
+            // 若把标记清掉，RespawnGuardMixin 就识别不出「这个玩家死过、客户端还在死亡界面」，
+            // 原版又会因血量 > 0 直接忽略重生请求 —— 表现就是点重生按钮毫无反应。
+            // 标记只在「真正取消了死亡流程」的路径（tryLethalAvoid / handleAutoRevive / 死亡事件反取消）
+            // 以及重生到新实体（copyFrom 不复制该标记）时清除。
             return false;
         }
         // 原版死亡流程已经放行（ServerPlayer.die 已经给客户端发过死亡包）：这时再拉回来，

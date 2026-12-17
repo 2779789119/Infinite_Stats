@@ -23,6 +23,11 @@ public abstract class LivingEntitySetHealthMixin {
     @Inject(method = "setHealth", at = @At("HEAD"), cancellable = true)
     private void infinitestats$blockBannedHeal(float health, CallbackInfo ci) {
         LivingEntity self = (LivingEntity) (Object) this;
+        try {
+            com.infinitestats.util.diag.HitDiag.recordSetHealth(self, health);
+        } catch (Throwable ignored) {
+            // 诊断失败不影响正常写血
+        }
         if (BanHealingHandler.shouldBlockHealthGain(self, health)) {
             ci.cancel();
         }

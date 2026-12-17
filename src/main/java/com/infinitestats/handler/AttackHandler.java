@@ -588,6 +588,11 @@ public class AttackHandler implements StatEffectHandler {
             }
         }
 
+        // 诊断：记录真伤多层写血前后血量与实际生效路径（按目标限流），并登记下一 tick 的血量复查
+        com.infinitestats.util.diag.HitDiag.onTrueDamageResult(
+                target, dmg, (float) hp, target.getHealth(), expectedHealth, pathDetail.toString());
+        com.infinitestats.util.diag.HitDiag.watchAfterWrite(target, target.getHealth());
+
         // 致死判定以「期望血量」为准：对方封锁写血时 getHealth() 可能还停在原值，
         // 但这一下按真伤数值已经致死，仍然要进入强制击杀结算（不接受锁血 / 免死拦截）。
         if (expected <= 0.0 || target.getHealth() <= 0.0F) {

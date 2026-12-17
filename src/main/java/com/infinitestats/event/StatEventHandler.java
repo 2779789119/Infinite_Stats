@@ -1767,6 +1767,8 @@ public final class StatEventHandler {
             // 处决斩杀的延迟复查：上一 tick 被处决的目标若被复活类模组抓回，在这里补刀
             AttackHandler.processPendingExecutions();
             MELEE_TRUE_DAMAGE_DONE.remove();
+            // 诊断：检查上一 tick 真伤写入的血量是否被目标拉回（被钉回时输出 setHealth 调用栈）
+            com.infinitestats.util.diag.HitDiag.tick();
             // 中转站（RS ↔ BD）每秒刷新一次配对与两侧的物品视图
             StorageRelay.onServerTick();
         }
@@ -1920,8 +1922,87 @@ public final class StatEventHandler {
                     NetworkHandler.requestStatsSync(player);
                 }
             });
+            watchGhostPlayer(player);
         }
         NetworkHandler.flushStatsSync(server);
+    }
+
+    /**
+     * 在线玩家实体完整性看门狗：检测服务端在线玩家的实体被第三方直接从世界/区块追踪里擦除。
+     * <p>
+     * 无限伤害后「没死就抹除存在」类攻击会绕过常规 remove 流程把玩家实体从实体管理器摘掉，
+     * 玩家连接和客户端仍在，随后移动时区块登记缺失会抛 {@code DistanceManager} 空指针，
+     * 表现成模型异常、打不开背包。这里每 tick 检查一次：实体不在世界的在线玩家，
+     * 记录 {@code [InfiniteStats][GhostPlayer]} 诊断日志；还在世界但尚未被标记移除时，
+     * 尝试把它重新加入世界（成功与否都会写进日志）。
+     */
+    private static final long GHOST_LOG_INTERVAL_MS = 2000L;
+    private static long ghostLastLogAt = 0L;
+    private static int ghostSuppressedLogs = 0;
+
+    private static void watchGhostPlayer(ServerPlayer player) {
+        if (player == null || player.hasDisconnected()) return;
+        if (!(player.level() instanceof ServerLevel level)) return;
+        try {
+            Entity registered = level.getEntity(player.getId());
+            boolean missing = registered != player;
+            boolean removedWhileOnline = player.isRemoved();
+            if (!missing && !removedWhileOnline) return;
+
+            long now = System.currentTimeMillis();
+            boolean shouldLog = now - ghostLastLogAt >= GHOST_LOG_INTERVAL_MS;
+            if (shouldLog) ghostLastLogAt = now;
+            String before = describeRegisteredEntity(registered);
+            boolean repaired = false;
+            String repairNote = "";
+            if (missing && !removedWhileOnline && registered == null) {
+                try {
+                    level.addNewPlayer(player);
+                    Entity after = level.getEntity(player.getId());
+                    repaired = after == player;
+                    repairNote = "addNewPlayer afterwards=" + describeRegisteredEntity(after);
+                } catch (Throwable t) {
+                    repairNote = "addNewPlayer threw " + t;
+                }
+            } else if (registered != null && registered != player) {
+                repairNote = "uuid-occupied";
+            } else if (removedWhileOnline) {
+                repairNote = "player-marked-removed";
+            }
+            if (shouldLog) {
+                StringBuilder sb = new StringBuilder(768);
+                sb.append("[InfiniteStats][GhostPlayer] integrity anomaly player=")
+                        .append(player.getName().getString())
+                        .append(" hash=").append(Integer.toHexString(System.identityHashCode(player)))
+                        .append(" id=").append(player.getId())
+                        .append(" pos=").append(String.format("%.2f,%.2f,%.2f",
+                                player.getX(), player.getY(), player.getZ()))
+                        .append(" lastSection=").append(player.getLastSectionPos())
+                        .append(" dimension=").append(level.dimension().location())
+                        .append(" registered=").append(before)
+                        .append(" isRemoved=").append(player.isRemoved())
+                        .append(" removal=").append(player.getRemovalReason())
+                        .append(" health=").append(player.getHealth())
+                        .append(" deadOrDying=").append(player.isDeadOrDying())
+                        .append(" inLevelPlayers=").append(level.players().contains(player))
+                        .append(" repaired=").append(repaired)
+                        .append(" repair=").append(repairNote)
+                        .append(" suppressed=").append(ghostSuppressedLogs);
+                ghostSuppressedLogs = 0;
+                System.out.println(sb);
+            } else {
+                ghostSuppressedLogs++;
+            }
+        } catch (Throwable t) {
+            t.printStackTrace();
+        }
+    }
+
+    private static String describeRegisteredEntity(Entity entity) {
+        if (entity == null) return "null";
+        return entity.getClass().getName() + "@" + Integer.toHexString(System.identityHashCode(entity))
+                + "(id=" + entity.getId() + ",removed=" + entity.isRemoved()
+                + ",reason=" + entity.getRemovalReason() + ")";
     }
 
     @SubscribeEvent
@@ -2186,6 +2267,14 @@ public final class StatEventHandler {
             // 拷到新实体上，若我们在 Clone 里先放回，随后可能被那份「已被清空」的数据覆盖掉。
             if (stats.hasPendingKeptCurios()) {
                 CuriosBridge.restore(player, stats.takePendingKeptCurios());
+            }
+            // 死亡重生后的短暂保护窗口：处决类效果会在多个 tick 里反复清零血量，没有窗口的话
+            // 刚点完重生就会被立刻再次处决、又弹回死亡界面。末地返回（isEndConquered）不算死亡重生。
+            if (!event.isEndConquered()) {
+                int respawnInvulnSeconds = Config.RESPAWN_INVULN_SECONDS.get();
+                long gameTick = player.level().getGameTime();
+                stats.setReviveInvulnUntilTick(respawnInvulnSeconds > 0 ? gameTick + respawnInvulnSeconds * 20L : 0);
+                stats.clearDeathStarted();
             }
             NetworkHandler.syncToClient(player);
             HandlerRegistry.respawnAll(player, stats);

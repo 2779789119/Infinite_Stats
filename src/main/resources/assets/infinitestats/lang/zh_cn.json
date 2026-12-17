@@ -1555,6 +1555,7 @@
   "config.infinitestats.AutoRevive.autoReviveCooldown": "复活冷却(秒)",
   "config.infinitestats.AutoRevive.autoReviveHealthPercent": "复活生命百分比",
   "config.infinitestats.AutoRevive.autoReviveInvulnSeconds": "复活无敌(秒)",
+  "config.infinitestats.AutoRevive.respawnInvulnSeconds": "重生无敌(秒)",
   "config.infinitestats.AutoRevive.autoReviveRefillFood": "复活补满饥饿",
   "config.infinitestats.AutoRevive.autoReviveClearDebuffsOnly": "仅清除负面效果",
   "config.infinitestats.AutoRevive.autoRevivePreventLethal": "致死伤害预拦截",
